@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 
 @testable import TooDay
@@ -65,6 +66,28 @@ struct TokenVaultTests {
 @Suite(.serialized)
 struct KeychainStoreTests {
   let store = KeychainStore(service: "com.example.tooday.tests.\(UUID().uuidString)")
+
+  func accessibility(of key: String) throws -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: store.service,
+      kSecAttrAccount as String: key,
+      kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var result: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+    return (result as? [String: Any])?[kSecAttrAccessible as String] as? String
+  }
+
+  @Test func keepsItemsOnThisDeviceAfterFirstUnlock() throws {
+    defer { try? store.delete("item") }
+    let expected = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+    try store.write(Data("one".utf8), for: "item")
+    #expect(try accessibility(of: "item") == expected)
+    try store.write(Data("two".utf8), for: "item")
+    #expect(try accessibility(of: "item") == expected)
+  }
 
   @Test func writesReadsOverwritesAndDeletes() throws {
     defer { try? store.delete("item") }
