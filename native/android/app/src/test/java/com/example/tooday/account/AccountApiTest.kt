@@ -77,7 +77,7 @@ class AccountApiTest {
 
     @Test
     fun readsNoMinimumWhenTheAnswerIsUnusable() {
-        for (reply in listOf(HttpReply(500, "oops"), HttpReply(200, "not json"), HttpReply(200, """{"result":{"data":{}}}"""), HttpReply(200, """{"result":{"data":{"minSupportedAppVersion":{"android":2}}}}"""))) {
+        for (reply in listOf(HttpReply(500, """{"result":{"data":{"minSupportedAppVersion":{"android":"2.0.0"}}}}"""), HttpReply(200, "not json"), HttpReply(200, """{"result":{"data":{}}}"""), HttpReply(200, """{"result":{"data":{"minSupportedAppVersion":{"android":2}}}}"""))) {
             http.reply = reply
             assertNull(reply.toString(), api.minimumAndroidVersion())
         }
