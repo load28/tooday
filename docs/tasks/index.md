@@ -456,4 +456,4 @@
 | T433 | [로그인 확인에서 사용자가 없으면 앱에 세션을 다시 잇게 한다](T433-reconnect-before-load.md) | 높음 | ✅ 완료 |
 | T434 | [쓰던 중 세션을 잃으면 앱에 세션을 다시 잇게 한다](T434-reconnect-session-lost.md) | 높음 | ✅ 완료 |
 | T435 | [로그아웃하면 앱에 session.end로 알린다](T435-logout-session-end.md) | 높음 | ✅ 완료 |
-| T437 | [iOS 시뮬레이터 테스트를 CI에서 빼고 로컬로 대신한다](T437-skip-ios-ci.md) | 중간 | ✅ 완료 |
+| T437 | [iOS·Android 네이티브 테스트를 CI에서 빼고 로컬로 대신한다](T437-skip-ios-ci.md) | 중간 | ✅ 완료 |
