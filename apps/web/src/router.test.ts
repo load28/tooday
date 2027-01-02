@@ -97,6 +97,44 @@ it('라우터 문맥의 세션 잇기는 라우터가 연 연결로 session.rene
   await expect(reconnecting).resolves.toBe('renewed');
 });
 
+it('앱에서 계정을 지우면 웹 세션과 사용자 데이터를 비우고, 비밀번호를 바꾸면 그대로 둔다 (T463)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+  const reply = (index: number, result: object) => {
+    const { id } = JSON.parse(postMessage.mock.calls[index]?.[0] ?? '');
+    host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+  };
+  const { auth, openAccountScreen } = getRouter().options.context;
+  auth.hydrate({ rows: [{ id: 'current', user: { id: 'u1', email: 'a@b.co', name: '하나' } }], updatedAt: 1 });
+  reply(0, { protocol: 1, capabilities: ['account.open'] });
+
+  const changing = openAccountScreen('change-password');
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(postMessage.mock.calls[1]?.[0] ?? '')).toMatchObject({
+    method: 'account.open',
+    params: { screen: 'change-password' },
+  });
+  reply(1, { status: 'completed' });
+  await expect(changing).resolves.toBe('completed');
+  expect(auth.hasUser()).toBe(true);
+
+  const deleting = openAccountScreen('delete-account');
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(3));
+  reply(2, { status: 'cancelled' });
+  await expect(deleting).resolves.toBe('cancelled');
+  expect(auth.hasUser()).toBe(true);
+
+  const deleted = openAccountScreen('delete-account');
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(4));
+  reply(3, { status: 'completed' });
+  await expect(deleted).resolves.toBe('completed');
+  expect(auth.hasUser()).toBe(false);
+});
+
 it('쿠키가 바뀌면 앱에 cookies.changed를 알린다 (T457)', async () => {
   const postMessage = vi.fn<(text: string) => void>();
   const host = Object.assign(new EventTarget(), {

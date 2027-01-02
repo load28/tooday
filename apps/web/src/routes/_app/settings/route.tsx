@@ -6,9 +6,10 @@ import { SettingsStoreProvider } from '@/features/auth/settings-store';
 export const Route = createFileRoute('/_app/settings')({ component: SettingsRoute });
 
 function SettingsRoute() {
+  const { openAccountScreen } = Route.useRouteContext();
   return (
     <SettingsStoreProvider>
-      <SettingsScreen />
+      <SettingsScreen openAccountScreen={openAccountScreen} />
     </SettingsStoreProvider>
   );
 }
