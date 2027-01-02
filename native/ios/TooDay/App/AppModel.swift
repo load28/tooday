@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
   }
 
   @Published private(set) var screen: Screen = .starting
+  private var starting = false
   let login: LoginModel
   private let account: Account
 
@@ -29,8 +30,15 @@ final class AppModel: ObservableObject {
   }
 
   func start(protectedDataAvailable: Bool) async {
-    guard screen == .starting else { return }
-    if protectedDataAvailable { try? account.forgetIfFreshInstall() }
+    guard screen == .starting, protectedDataAvailable, !starting else { return }
+    starting = true
+    defer { starting = false }
+    do {
+      try account.forgetIfFreshInstall()
+    } catch {
+      screen = .signIn
+      return
+    }
     screen = await account.isSignedIn() ? .web : .signIn
   }
 

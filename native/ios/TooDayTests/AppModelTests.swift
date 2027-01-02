@@ -11,23 +11,35 @@ struct AppModelTests {
     var ticket: WebTicketResult = .ticket("ticket")
     var opens: [String] = []
     var opened = true
+    var forgetFails = false
+    var screens: [AppModel.Screen] = []
   }
 
   let probe = Probe()
 
   func model() -> AppModel {
     let probe = self.probe
-    return AppModel(
+    var made: AppModel?
+    let model = AppModel(
       account: .init(
-        forgetIfFreshInstall: { probe.forgot += 1 },
+        forgetIfFreshInstall: {
+          probe.forgot += 1
+          if probe.forgetFails { throw KeychainError(status: -34018) }
+        },
         isSignedIn: { probe.signedIn },
         signIn: { _, _ in probe.signedIn = true },
-        webTicket: { probe.ticket },
+        webTicket: {
+          if let made { probe.screens.append(made.screen) }
+          return probe.ticket
+        },
         openWebSession: { ticket in
+          if let made { probe.screens.append(made.screen) }
           probe.opens.append(ticket)
           return probe.opened
         }
       ))
+    made = model
+    return model
   }
 
   @Test func showsTheWebRightAwayWhenSignedIn() async {
@@ -44,11 +56,23 @@ struct AppModelTests {
     #expect(model.screen == .signIn)
   }
 
-  @Test func forgetsLeftoversOnlyWhenProtectedDataIsReadable() async {
-    await model().start(protectedDataAvailable: false)
+  @Test func waitsForProtectedDataBeforeTrustingTheTokens() async {
+    probe.signedIn = true
+    let model = model()
+    await model.start(protectedDataAvailable: false)
     #expect(probe.forgot == 0)
-    await model().start(protectedDataAvailable: true)
+    #expect(model.screen == .starting)
+    await model.start(protectedDataAvailable: true)
     #expect(probe.forgot == 1)
+    #expect(model.screen == .web)
+  }
+
+  @Test func asksToSignInWhenLeftoversCannotBeCleared() async {
+    probe.signedIn = true
+    probe.forgetFails = true
+    let model = model()
+    await model.start(protectedDataAvailable: true)
+    #expect(model.screen == .signIn)
   }
 
   @Test func startsOnce() async {
@@ -66,6 +90,7 @@ struct AppModelTests {
     #expect(await model.login.submit())
     await model.signedIn()
     #expect(probe.opens == ["ticket"])
+    #expect(probe.screens == [.openingWeb, .openingWeb])
     #expect(model.screen == .web)
   }
 

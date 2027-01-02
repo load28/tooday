@@ -9,6 +9,9 @@ struct TooDayApp: App {
     WindowGroup {
       RootView(model: model, webOrigin: webOrigin) { UIApplication.shared.open($0) }
         .task { await model.start(protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+          Task { await model.start(protectedDataAvailable: true) }
+        }
     }
   }
 }
