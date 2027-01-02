@@ -232,6 +232,24 @@ class AppModelTest {
     }
 
     @Test
+    fun switchesBetweenSignInAndSignUp() {
+        model.start()
+        model.showSignUp()
+        assertEquals(Screen.SignUp, model.screen)
+        model.showSignIn()
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun switchesOnlyFromTheMatchingScreen() {
+        probe.signedIn = true
+        model.start()
+        model.showSignUp()
+        model.showSignIn()
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
     fun retriesOnlyAfterAFailure() {
         model.start()
         model.retry()

@@ -12,6 +12,8 @@ import org.json.JSONObject
 interface AccountService {
     fun login(email: String, password: String): AppTokens
 
+    fun signUp(request: SignUpRequest): AppTokens
+
     fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome
 
     fun issueWebTicket(accessToken: String): String
@@ -43,7 +45,14 @@ class AccountSession(
     val isSignedIn: Boolean get() = vault.tokens() != null
 
     fun signIn(email: String, password: String) {
-        val tokens = api.login(email, password)
+        adopt(api.login(email, password))
+    }
+
+    fun signUp(request: SignUpRequest) {
+        adopt(api.signUp(request))
+    }
+
+    private fun adopt(tokens: AppTokens) {
         synchronized(lock) {
             startNewSession()
             vault.discardPendingRefreshKey()
