@@ -18,6 +18,7 @@ struct AppModelTests {
     var forgetFails = false
     var signOuts = 0
     var ticketGate: CheckedContinuation<Void, Never>?
+    var ticketGates: [CheckedContinuation<Void, Never>] = []
     var holdTicket = false
     var tickets = 0
     var openGate: CheckedContinuation<Void, Never>?
@@ -50,7 +51,12 @@ struct AppModelTests {
         webTicket: {
           if let made { probe.screens.append(made.screen) }
           probe.tickets += 1
-          if probe.holdTicket { await withCheckedContinuation { probe.ticketGate = $0 } }
+          if probe.holdTicket {
+            await withCheckedContinuation {
+              probe.ticketGate = $0
+              probe.ticketGates.append($0)
+            }
+          }
           return probe.ticket
         },
         openWebSession: { ticket in
@@ -246,13 +252,15 @@ struct AppModelBridgeTests {
     #expect(probe.tickets == 0)
   }
 
-  @Test func concurrentRenewalsShareOneTicket() async throws {
+  @Test(.timeLimit(.minutes(1))) func concurrentRenewalsShareOneTicket() async throws {
     let model = await onWeb()
     probe.holdTicket = true
     async let first = model.renewWebSession()
     async let second = model.renewWebSession()
     try await waitUntil { probe.ticketGate != nil }
-    probe.ticketGate?.resume()
+    for _ in 0..<10 { await Task.yield() }
+    probe.holdTicket = false
+    probe.ticketGates.forEach { $0.resume() }
     #expect(try await first == .renewed)
     #expect(try await second == .renewed)
     #expect(probe.tickets == 1)
