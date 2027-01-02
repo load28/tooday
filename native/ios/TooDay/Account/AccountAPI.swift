@@ -1,6 +1,6 @@
 import Foundation
 
-protocol HTTPClient {
+protocol HTTPClient: Sendable {
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
@@ -35,7 +35,7 @@ enum RefreshOutcome: Equatable {
   case unavailable
 }
 
-struct AccountAPI {
+struct AccountAPI: AccountService {
   let bffOrigin: URL
   let http: HTTPClient
 

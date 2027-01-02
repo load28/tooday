@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-protocol SecureStore {
+protocol SecureStore: Sendable {
   func read(_ key: String) throws -> Data?
   func write(_ data: Data, for key: String) throws
   func delete(_ key: String) throws

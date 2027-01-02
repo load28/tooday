@@ -1,0 +1,327 @@
+import Foundation
+import Testing
+
+@testable import TooDay
+
+final class FakeAccountService: AccountService, @unchecked Sendable {
+  private let lock = NSLock()
+  private var _refreshes: [(String, String)] = []
+  private var _tickets: [String] = []
+  private var _logouts: [(String, String)] = []
+  var loginResult: Result<AppTokens, AccountAPIError> = .success(AppTokens(accessToken: "a1", refreshToken: "r1"))
+  var refreshAnswers: [RefreshOutcome] = []
+  var ticketAnswers: [Result<String, AccountAPIError>] = []
+  private var gates: [CheckedContinuation<Void, Never>] = []
+  var holdRefresh = false
+  var holdLogout = false
+  var firstRefreshDelay: Duration?
+  var onRefresh: (@Sendable (Int) -> Void)?
+  var onLogout: (@Sendable () -> Void)?
+  private var logoutGates: [CheckedContinuation<Void, Never>] = []
+
+  var refreshes: [(String, String)] { lock.withLock { _refreshes } }
+  var tickets: [String] { lock.withLock { _tickets } }
+  var logouts: [(String, String)] { lock.withLock { _logouts } }
+  var waiting: Int { lock.withLock { gates.count } }
+
+  func releaseLogouts() {
+    let held = lock.withLock {
+      defer { logoutGates.removeAll() }
+      return logoutGates
+    }
+    held.forEach { $0.resume() }
+  }
+
+  func release() {
+    let held = lock.withLock {
+      defer { gates.removeAll() }
+      return gates
+    }
+    held.forEach { $0.resume() }
+  }
+
+  func login(email: String, password: String) async throws -> AppTokens { try loginResult.get() }
+
+  func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome {
+    let count = lock.withLock {
+      _refreshes.append((refreshToken, refreshKey))
+      return _refreshes.count
+    }
+    onRefresh?(count)
+    if count == 1, let firstRefreshDelay { try? await Task.sleep(for: firstRefreshDelay) }
+    if holdRefresh { await withCheckedContinuation { gate in lock.withLock { gates.append(gate) } } }
+    return lock.withLock { refreshAnswers.isEmpty ? .unavailable : refreshAnswers.removeFirst() }
+  }
+
+  func issueWebTicket(accessToken: String) async throws -> String {
+    lock.withLock { _tickets.append(accessToken) }
+    return try lock.withLock { ticketAnswers.isEmpty ? .failure(.unavailable) : ticketAnswers.removeFirst() }.get()
+  }
+
+  func logout(accessToken: String, refreshToken: String) async throws {
+    onLogout?()
+    lock.withLock { _logouts.append((accessToken, refreshToken)) }
+    if holdLogout { await withCheckedContinuation { gate in lock.withLock { logoutGates.append(gate) } } }
+  }
+}
+
+struct AccountSessionTests {
+  let api = FakeAccountService()
+  let store = MemoryStore()
+  let vault: TokenVault
+  let old = AppTokens(accessToken: "a1", refreshToken: "r1")
+  let new = AppTokens(accessToken: "a2", refreshToken: "r2")
+
+  init() {
+    vault = TokenVault(store: store, defaults: UserDefaults(suiteName: "AccountSessionTests.\(UUID().uuidString)")!)
+  }
+
+  func session(keys: [String] = ["key-1", "key-2"]) -> AccountSession {
+    let supply = KeySupply(keys)
+    return AccountSession(api: api, vault: vault, pause: { _ in }, newRefreshKey: { supply.next() })
+  }
+
+  @Test func signInSavesTheTokensAndDropsAnOldKey() async throws {
+    try vault.savePendingRefreshKey("stale")
+    let session = session()
+    try await session.signIn(email: "e", password: "p")
+    #expect(try vault.tokens() == old)
+    #expect(try vault.pendingRefreshKey() == nil)
+    #expect(await session.isSignedIn)
+  }
+
+  @Test func aFailedSignInKeepsNothing() async throws {
+    api.loginResult = .failure(.rejected(status: 401, code: "INVALID_CREDENTIALS"))
+    await #expect(throws: AccountAPIError.self) { try await session().signIn(email: "e", password: "p") }
+    #expect(try vault.tokens() == nil)
+  }
+
+  @Test func renewWritesTheKeyBeforeSendingAndDropsItAfterSuccess() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    #expect(try vault.pendingRefreshKey() == "key-1")
+    api.release()
+    #expect(await renewing.value == .renewed)
+    #expect(api.refreshes.map(\.0) == ["r1"])
+    #expect(api.refreshes.map(\.1) == ["key-1"])
+    #expect(try vault.tokens() == new)
+    #expect(try vault.pendingRefreshKey() == nil)
+  }
+
+  @Test func renewKeepsTheKeyWhenTheAnswerIsLostAndSendsItAgain() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.unavailable, .renewed(new)]
+    let session = session()
+    #expect(await session.renew() == .unavailable)
+    #expect(try vault.pendingRefreshKey() == "key-1")
+    #expect(try vault.tokens() == old)
+    #expect(await session.renew() == .renewed)
+    #expect(api.refreshes.map(\.1) == ["key-1", "key-1"])
+  }
+
+  @Test func renewSignsOutAndClearsEverythingOn401() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.signedOut]
+    #expect(await session().renew() == .signedOut)
+    #expect(store.items.isEmpty)
+  }
+
+  @Test func renewRetriesASupersededAnswerWithTheLatestTokensAndTheSameKey() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.superseded, .renewed(new)]
+    let vault = self.vault
+    let latest = AppTokens(accessToken: "a9", refreshToken: "r9")
+    api.onRefresh = { count in if count == 1 { try? vault.save(latest) } }
+    #expect(await session().renew() == .renewed)
+    #expect(api.refreshes.map(\.0) == ["r1", "r9"])
+    #expect(api.refreshes.map(\.1) == ["key-1", "key-1"])
+    #expect(try vault.tokens() == new)
+  }
+
+  @Test func theSupersededWindowStartsAtTheFirstConflict() async throws {
+    try vault.save(old)
+    api.refreshAnswers = Array(repeating: .superseded, count: 100)
+    api.firstRefreshDelay = .seconds(2)
+    let session = AccountSession(api: api, vault: vault, newRefreshKey: { "key" }, jitter: { 0.5 })
+    let clock = ContinuousClock()
+    let started = clock.now
+    #expect(await session.renew() == .unavailable)
+    #expect(clock.now - started >= .seconds(6))
+  }
+
+  @Test func aSupersededRenewalGivesUpAfterTheWindowWithJitteredPauses() async throws {
+    try vault.save(old)
+    api.refreshAnswers = Array(repeating: .superseded, count: 100)
+    let pauses = Pauses()
+    let session = AccountSession(
+      api: api, vault: vault, pause: { await pauses.wait($0) }, newRefreshKey: { "key" }, jitter: { 0.5 })
+    let clock = ContinuousClock()
+    let started = clock.now
+    #expect(await session.renew() == .unavailable)
+    #expect(clock.now - started < .seconds(7))
+    #expect(await pauses.first == .milliseconds(100))
+    #expect(try vault.pendingRefreshKey() == "key")
+  }
+
+  @Test func renewWithoutTokensIsSignedOut() async throws {
+    #expect(await session().renew() == .signedOut)
+    #expect(api.refreshes.isEmpty)
+  }
+
+  @Test func concurrentRenewsSendOneRefresh() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new), .renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let first = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    let second = Task { await session.renew() }
+    while await session.renewCalls < 2 { await Task.yield() }
+    api.release()
+    #expect(await first.value == .renewed)
+    #expect(await second.value == .renewed)
+    #expect(api.refreshes.count == 1)
+  }
+
+  @Test func webTicketUsesTheAccessToken() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.success("ticket")]
+    #expect(await session().webTicket() == .ticket("ticket"))
+    #expect(api.tickets == ["a1"])
+  }
+
+  @Test func webTicketRenewsOnceAfterA401() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED")), .success("ticket")]
+    api.refreshAnswers = [.renewed(new)]
+    #expect(await session().webTicket() == .ticket("ticket"))
+    #expect(api.tickets == ["a1", "a2"])
+  }
+
+  @Test func webTicketIsSignedOutWhenRenewalIsRejected() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    api.refreshAnswers = [.signedOut]
+    #expect(await session().webTicket() == .signedOut)
+  }
+
+  @Test func webTicketIsUnavailableOnOtherFailures() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 429, code: "TOO_MANY_REQUESTS"))]
+    #expect(await session().webTicket() == .unavailable)
+    #expect(api.refreshes.isEmpty)
+  }
+
+  @Test func webTicketWithoutTokensIsSignedOut() async throws {
+    #expect(await session().webTicket() == .signedOut)
+  }
+
+  @Test func signOutClearsFirstAndRevokesWithTheOldTokens() async throws {
+    try vault.save(old)
+    try vault.savePendingRefreshKey("key")
+    let vault = self.vault
+    let emptyAtLogout = Flag()
+    api.onLogout = { emptyAtLogout.set((try? vault.tokens()) == nil) }
+    await session().signOut()
+    #expect(store.items.isEmpty)
+    try await waitFor { api.logouts.count == 1 }
+    #expect(emptyAtLogout.value)
+    #expect(api.logouts.map(\.0) == ["a1"])
+    #expect(api.logouts.map(\.1) == ["r1"])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func signOutDoesNotWaitForTheRevocation() async throws {
+    try vault.save(old)
+    api.holdLogout = true
+    let session = session()
+    await session.signOut()
+    #expect(store.items.isEmpty)
+    #expect(await session.isSignedIn == false)
+    try await waitFor { api.logouts.count == 1 }
+    api.releaseLogouts()
+  }
+
+  @Test func signingOutDuringARenewalKeepsTheVaultEmpty() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    await session.signOut()
+    api.release()
+    #expect(await renewing.value == .signedOut)
+    #expect(try vault.tokens() == nil)
+    #expect(try vault.pendingRefreshKey() == nil)
+  }
+
+  @Test func signingInDuringARenewalKeepsTheNewAccount() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new)]
+    api.loginResult = .success(AppTokens(accessToken: "b1", refreshToken: "s1"))
+    api.holdRefresh = true
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    try await session.signIn(email: "other", password: "p")
+    api.release()
+    _ = await renewing.value
+    #expect(try vault.tokens() == AppTokens(accessToken: "b1", refreshToken: "s1"))
+  }
+
+  @Test func aTicketFromBeforeASignOutIsNotHandedOut() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let ticket = Task { await session.webTicket() }
+    try await waitFor { api.waiting == 1 }
+    await session.signOut()
+    api.release()
+    #expect(await ticket.value == .signedOut)
+    #expect(api.tickets == ["a1"])
+  }
+
+  @Test func aRandomKeyHasTheRefreshKeyShape() {
+    let key = AccountSession.randomRefreshKey()
+    #expect(key.count == 64)
+    #expect(key.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+    #expect(key != AccountSession.randomRefreshKey())
+  }
+}
+
+final class Flag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored = false
+  var value: Bool { lock.withLock { stored } }
+  func set(_ value: Bool) { lock.withLock { stored = value } }
+}
+
+actor Pauses {
+  private(set) var first: Duration?
+  func wait(_ duration: Duration) async {
+    if first == nil { first = duration }
+    try? await Task.sleep(for: duration)
+  }
+}
+
+final class KeySupply: @unchecked Sendable {
+  private var keys: [String]
+  private let lock = NSLock()
+  init(_ keys: [String]) { self.keys = keys }
+  func next() -> String { lock.withLock { keys.removeFirst() } }
+}
+
+func waitFor(_ condition: () -> Bool) async throws {
+  let deadline = ContinuousClock.now + .seconds(5)
+  while !condition() {
+    try #require(ContinuousClock.now < deadline)
+    try await Task.sleep(for: .milliseconds(5))
+  }
+}
