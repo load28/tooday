@@ -35,7 +35,7 @@ class SignUpView(
     private val password = EditText(context).apply {
         hint = context.getString(R.string.signup_password, SignUpForm.MIN_PASSWORD_LENGTH)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
+        setAutofillHints(NEW_PASSWORD_HINT)
     }
     private val message = TextView(context).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val submit = Button(context).apply {
@@ -61,24 +61,25 @@ class SignUpView(
     }
 
     private fun submit() {
-        val checked = form.check(name.text.toString(), email.text.toString(), password.text.toString())
-        checked.problem?.let {
-            show(it)
-            return
+        val request = when (val checked = form.check(name.text.toString(), email.text.toString(), password.text.toString())) {
+            is SignUpForm.Checked.Problem -> {
+                show(checked.message)
+                return
+            }
+            is SignUpForm.Checked.Ready -> checked.request
         }
-        val request = checked.request ?: return
         submit.isEnabled = false
         worker.execute {
             val failure = runCatching { signUp(request) }.exceptionOrNull()
             main.post {
                 submit.isEnabled = true
                 if (failure == null) {
-                    form.settled()
+                    form.settled(request)
                     password.text.clear()
                     message.text = ""
                     onSignedUp()
                 } else {
-                    show(form.failed(failure))
+                    show(form.failed(request, failure))
                 }
             }
         }
@@ -99,5 +100,9 @@ class SignUpView(
             SignUpMessage.ServerBusy -> resources.getString(R.string.login_server_busy)
             SignUpMessage.Unexpected -> resources.getString(R.string.login_unexpected)
         }
+    }
+
+    companion object {
+        const val NEW_PASSWORD_HINT = "newPassword"
     }
 }

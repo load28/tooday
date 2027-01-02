@@ -312,6 +312,21 @@ class AccountSessionTest {
     }
 
     @Test
+    fun signingUpDuringARenewalKeepsTheNewAccount() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.loginResult = { AppTokens("b1", "s1") }
+        api.refreshGate = CountDownLatch(1)
+        val session = session()
+        val renewing = thread { session.renew() }
+        waitFor { api.waiting.get() == 1 }
+        session.signUp(SignUpRequest("둘", "two@example.com", "password-2", "k"))
+        api.refreshGate!!.countDown()
+        renewing.join(5_000)
+        assertEquals(AppTokens("b1", "s1"), vault.tokens())
+    }
+
+    @Test
     fun aTicketFromBeforeASignOutIsNotHandedOut() {
         vault.save(old)
         api.ticketAnswers += { throw AccountApiException.Rejected(401, "UNAUTHORIZED") }

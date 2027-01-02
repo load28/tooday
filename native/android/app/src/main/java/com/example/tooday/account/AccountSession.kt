@@ -45,16 +45,14 @@ class AccountSession(
     val isSignedIn: Boolean get() = vault.tokens() != null
 
     fun signIn(email: String, password: String) {
-        val tokens = api.login(email, password)
-        synchronized(lock) {
-            startNewSession()
-            vault.discardPendingRefreshKey()
-            vault.save(tokens)
-        }
+        adopt(api.login(email, password))
     }
 
     fun signUp(request: SignUpRequest) {
-        val tokens = api.signUp(request)
+        adopt(api.signUp(request))
+    }
+
+    private fun adopt(tokens: AppTokens) {
         synchronized(lock) {
             startNewSession()
             vault.discardPendingRefreshKey()

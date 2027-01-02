@@ -1,18 +1,22 @@
 package com.example.tooday.account
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SignUpFormTest {
+    private fun SignUpForm.Checked.key(): String = (this as SignUpForm.Checked.Ready).request.key
+
+    private fun ready(name: String) = form.check(name, "one@example.com", "password-1") as SignUpForm.Checked.Ready
     private val supply = ArrayDeque((1..10).map { "k-$it" })
     private val form = SignUpForm { supply.removeFirst() }
 
     @Test
     fun trimsTheNameAndEmailAndMakesAKey() {
-        val checked = form.check(" 하나 ", " one@example.com \n", "password-1")
-        assertNull(checked.problem)
-        assertEquals(SignUpRequest("하나", "one@example.com", "password-1", "k-1"), checked.request)
+        assertEquals(
+            SignUpForm.Checked.Ready(SignUpRequest("하나", "one@example.com", "password-1", "k-1")),
+            form.check(" 하나 ", " one@example.com \n", "password-1"),
+        )
     }
 
     @Test
@@ -34,9 +38,7 @@ class SignUpFormTest {
             Triple("하나", "one@example.com", "😀".repeat(65)) to SignUpMessage.PasswordTooLong,
         )
         for ((input, expected) in cases) {
-            val checked = form.check(input.first, input.second, input.third)
-            assertEquals(input.toString(), expected, checked.problem)
-            assertNull(checked.request)
+            assertEquals(input.toString(), SignUpForm.Checked.Problem(expected), form.check(input.first, input.second, input.third))
         }
     }
 
@@ -49,32 +51,43 @@ class SignUpFormTest {
             Triple("하나", "one@example.com", "p".repeat(128)),
             Triple("😀".repeat(25), "one@example.com", "😀".repeat(64)),
         )
-        for (input in cases) assertNull(input.toString(), form.check(input.first, input.second, input.third).problem)
+        for (input in cases) assertTrue(input.toString(), form.check(input.first, input.second, input.third) is SignUpForm.Checked.Ready)
     }
 
     @Test
     fun keepsAKeyForEachContentLikeTheWeb() {
-        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
-        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").request!!.key)
-        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").key())
+        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").key())
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").key())
     }
 
     @Test
     fun keepsTheKeyForTheSameContentUntilSettled() {
-        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
-        assertEquals("k-1", form.check(" 하나", "one@example.com", "password-1").request!!.key)
-        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").request!!.key)
-        form.settled()
-        assertEquals("k-3", form.check("둘", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").key())
+        assertEquals("k-1", form.check(" 하나", "one@example.com", "password-1").key())
+        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").key())
+        form.settled((form.check("둘", "one@example.com", "password-1") as SignUpForm.Checked.Ready).request)
+        assertEquals("k-3", form.check("둘", "one@example.com", "password-1").key())
     }
 
     @Test
     fun dropsTheKeyAfterTheEmailIsTakenButNotAfterOtherFailures() {
-        form.check("하나", "one@example.com", "password-1")
-        assertEquals(SignUpMessage.Unexpected, form.failed(AccountApiException.Unavailable))
-        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
-        assertEquals(SignUpMessage.EmailTaken, form.failed(AccountApiException.Rejected(409, "EMAIL_TAKEN")))
-        assertEquals("k-2", form.check("하나", "one@example.com", "password-1").request!!.key)
+        val first = ready("하나").request
+        assertEquals(SignUpMessage.Unexpected, form.failed(first, AccountApiException.Unavailable))
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").key())
+        assertEquals(SignUpMessage.EmailTaken, form.failed(first, AccountApiException.Rejected(409, "EMAIL_TAKEN")))
+        assertEquals("k-2", form.check("하나", "one@example.com", "password-1").key())
+    }
+
+    @Test
+    fun settlesOnlyTheKeyOfTheRequestThatFinished() {
+        val a = ready("하나").request
+        val b = ready("둘").request
+        form.settled(b)
+        assertEquals(a.key, ready("하나").request.key)
+        assertEquals("k-3", ready("둘").request.key)
+        form.failed(a, AccountApiException.Unavailable)
+        assertEquals(a.key, ready("하나").request.key)
     }
 
     @Test

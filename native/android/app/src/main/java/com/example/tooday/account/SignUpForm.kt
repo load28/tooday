@@ -17,29 +17,31 @@ enum class SignUpMessage {
 }
 
 class SignUpForm(private val newKey: () -> String = { UUID.randomUUID().toString() }) {
-    data class Checked(val request: SignUpRequest?, val problem: SignUpMessage?)
+    sealed class Checked {
+        data class Ready(val request: SignUpRequest) : Checked()
+        data class Problem(val message: SignUpMessage) : Checked()
+    }
 
     private val keys = mutableMapOf<List<String>, String>()
-    private var last: List<String>? = null
 
     fun check(name: String, email: String, password: String): Checked {
         val trimmedName = name.trim()
         val trimmedEmail = email.trim()
-        problem(trimmedName, trimmedEmail, password)?.let { return Checked(null, it) }
-        val content = listOf(trimmedName, trimmedEmail, password)
-        val key = keys.getOrPut(content, newKey)
-        last = content
-        return Checked(SignUpRequest(trimmedName, trimmedEmail, password, key), null)
+        problem(trimmedName, trimmedEmail, password)?.let { return Checked.Problem(it) }
+        val key = keys.getOrPut(listOf(trimmedName, trimmedEmail, password), newKey)
+        return Checked.Ready(SignUpRequest(trimmedName, trimmedEmail, password, key))
     }
 
-    fun settled() {
-        last?.let { keys.remove(it) }
+    fun settled(request: SignUpRequest) {
+        keys.remove(request.content)
     }
 
-    fun failed(error: Throwable): SignUpMessage {
-        if ((error as? AccountApiException.Rejected)?.code == "EMAIL_TAKEN") settled()
+    fun failed(request: SignUpRequest, error: Throwable): SignUpMessage {
+        if ((error as? AccountApiException.Rejected)?.code == "EMAIL_TAKEN") settled(request)
         return message(error)
     }
+
+    private val SignUpRequest.content: List<String> get() = listOf(name, email, password)
 
     companion object {
         const val MAX_NAME_LENGTH = 50
