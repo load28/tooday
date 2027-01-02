@@ -406,14 +406,18 @@ struct AppModelVersionTests {
     #expect(model.screen == .updateRequired)
   }
 
-  @Test func staysBlockedWhenAFailureWouldShowAfterTheCheck() async {
+  @Test func staysBlockedWhenAWebOpeningInFlightFails() async throws {
     probe.ticket = .unavailable
+    probe.holdTicket = true
     let model = AppModelTests(probe: probe).model()
     await model.start(protectedDataAvailable: true)
+    async let opening: Void = model.signedIn()
+    try await waitUntil { probe.ticketGate != nil }
     probe.tooOld = true
     await model.checkVersion()
-    await model.retry()
-    model.showSignUp()
+    probe.ticketGate?.resume()
+    await opening
+    #expect(probe.tickets == 1)
     #expect(model.screen == .updateRequired)
   }
 
