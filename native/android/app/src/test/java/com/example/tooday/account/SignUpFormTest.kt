@@ -20,6 +20,7 @@ class SignUpFormTest {
         val cases = listOf(
             Triple("   ", "one@example.com", "password-1") to SignUpMessage.NameRequired,
             Triple("가".repeat(51), "one@example.com", "password-1") to SignUpMessage.NameTooLong,
+            Triple("😀".repeat(26), "one@example.com", "password-1") to SignUpMessage.NameTooLong,
             Triple("하나", "not-an-email", "password-1") to SignUpMessage.EmailInvalid,
             Triple("하나", "one@example", "password-1") to SignUpMessage.EmailInvalid,
             Triple("하나", "one@example.c", "password-1") to SignUpMessage.EmailInvalid,
