@@ -288,6 +288,41 @@ struct AccountSessionTests {
     #expect(api.tickets == ["a1"])
   }
 
+  static func token(exp: Double?) -> String {
+    let claims = exp.map { #"{"sub":"u","exp":\#(Int($0))}"# } ?? #"{"sub":"u"}"#
+    let payload = Data(claims.utf8).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    return "header.\(payload).signature"
+  }
+
+  @Test func readsTheAccessTokenExpiry() {
+    #expect(AccountSession.expiry(ofAccessToken: Self.token(exp: 1_700_000_000)) == Date(timeIntervalSince1970: 1_700_000_000))
+    #expect(AccountSession.expiry(ofAccessToken: Self.token(exp: nil)) == nil)
+    #expect(AccountSession.expiry(ofAccessToken: "not-a-jwt") == nil)
+    #expect(AccountSession.expiry(ofAccessToken: "a.%%%.c") == nil)
+  }
+
+  @Test func leavesAFreshAccessTokenAlone() async throws {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    try vault.save(AppTokens(accessToken: Self.token(exp: 1_000_000 + 61), refreshToken: "r1"))
+    #expect(await session().renewIfExpiring(now: now) == nil)
+    #expect(api.refreshes.isEmpty)
+  }
+
+  @Test(arguments: [1_000_000.0 + 60, 1_000_000.0 - 1, nil])
+  func renewsAnAccessTokenThatIsEndingOrUnreadable(exp: Double?) async throws {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    try vault.save(AppTokens(accessToken: Self.token(exp: exp), refreshToken: "r1"))
+    api.refreshAnswers = [.renewed(new)]
+    #expect(await session().renewIfExpiring(now: now) == .renewed)
+    #expect(api.refreshes.count == 1)
+  }
+
+  @Test func doesNotRenewWithoutTokens() async {
+    #expect(await session().renewIfExpiring(now: Date()) == nil)
+    #expect(api.refreshes.isEmpty)
+  }
+
   @Test func aRandomKeyHasTheRefreshKeyShape() {
     let key = AccountSession.randomRefreshKey()
     #expect(key.count == 64)

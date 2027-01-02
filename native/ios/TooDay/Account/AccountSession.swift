@@ -81,6 +81,29 @@ actor AccountSession {
     return result
   }
 
+  static let renewalMargin: TimeInterval = 60
+
+  func renewIfExpiring(now: Date) async -> SessionRenewal? {
+    guard let tokens = try? vault.tokens() else { return nil }
+    if let expiry = Self.expiry(ofAccessToken: tokens.accessToken), expiry.timeIntervalSince(now) > Self.renewalMargin {
+      return nil
+    }
+    return await renew()
+  }
+
+  static func expiry(ofAccessToken token: String) -> Date? {
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3 else { return nil }
+    var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+    guard
+      let data = Data(base64Encoded: payload),
+      let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let exp = claims["exp"] as? NSNumber
+    else { return nil }
+    return Date(timeIntervalSince1970: exp.doubleValue)
+  }
+
   func webTicket() async -> WebTicketResult {
     let started = generation
     guard let tokens = try? vault.tokens() else { return .signedOut }

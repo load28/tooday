@@ -35,7 +35,8 @@ extension AppModel.Account {
       signIn: { _, _ in },
       webTicket: { .unavailable },
       openWebSession: { _ in false },
-      signOut: {}
+      signOut: {},
+      renewIfExpiring: { nil }
     )
   }
 }
