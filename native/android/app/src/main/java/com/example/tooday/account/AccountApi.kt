@@ -117,6 +117,15 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) : AccountServi
         mutate("auth.logout", JSONObject().put("refreshToken", refreshToken), accessToken)
     }
 
+    override fun changePassword(accessToken: String, current: String, new: String): AppTokens {
+        val data = mutate("auth.changePassword", JSONObject().put("currentPassword", current).put("newPassword", new), accessToken)
+        return tokensFrom(data.optJSONObject("tokens") ?: throw AccountApiException.Malformed)
+    }
+
+    override fun deleteAccount(accessToken: String, password: String) {
+        mutate("auth.deleteAccount", JSONObject().put("password", password), accessToken)
+    }
+
     private fun mutate(procedure: String, input: JSONObject?, accessToken: String? = null): JSONObject {
         val headers = buildMap {
             put("X-Client", "native")
