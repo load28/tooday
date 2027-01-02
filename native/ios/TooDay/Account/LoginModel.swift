@@ -27,8 +27,8 @@ final class LoginModel: ObservableObject {
     }
   }
 
-  static let maxEmailLength = 254
-  static let maxPasswordLength = 1024
+  nonisolated static let maxEmailLength = 254
+  nonisolated static let maxPasswordLength = 1024
 
   @Published var email = ""
   @Published var password = ""
