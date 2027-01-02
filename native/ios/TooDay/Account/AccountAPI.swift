@@ -95,6 +95,17 @@ struct AccountAPI: AccountService {
     _ = try await mutate("auth.logout", input: ["refreshToken": refreshToken], accessToken: accessToken)
   }
 
+  func changePassword(accessToken: String, current: String, new: String) async throws -> AppTokens {
+    let input = ["currentPassword": current, "newPassword": new]
+    let data = try await mutate("auth.changePassword", input: input, accessToken: accessToken)
+    guard let tokens = try decode(ChangedPassword.self, from: data).tokens else { throw AccountAPIError.malformed }
+    return try tokens.tokens()
+  }
+
+  func deleteAccount(accessToken: String, password: String) async throws {
+    _ = try await mutate("auth.deleteAccount", input: ["password": password], accessToken: accessToken)
+  }
+
   private func mutate(_ procedure: String, input: [String: String]?, accessToken: String? = nil) async throws -> Data {
     var request = URLRequest(url: bffOrigin.appending(path: "trpc/\(procedure)"))
     request.httpMethod = "POST"
@@ -155,6 +166,10 @@ private struct AuthTokens: Decodable {
 private struct AppConfig: Decodable {
   struct Minimum: Decodable { let ios: String }
   let minSupportedAppVersion: Minimum
+}
+
+private struct ChangedPassword: Decodable {
+  let tokens: AuthTokens?
 }
 
 private struct WebTicket: Decodable {

@@ -163,6 +163,52 @@ struct AccountAPITests {
     #expect(try http.body() == ["refreshToken": "r1"])
   }
 
+  @Test func changesThePasswordWithTheBearerTokenAndReturnsTheNewTokens() async throws {
+    http.reply = (200, #"{"result":{"data":{"ok":true,"tokens":{"accessToken":"a3","refreshToken":"r3"}}}}"#)
+    #expect(try await api.changePassword(accessToken: "a1", current: "old-pass", new: "new-pass-1") == AppTokens(accessToken: "a3", refreshToken: "r3"))
+    let request = try #require(http.requests.first)
+    #expect(request.url?.absoluteString == "https://bff.example.com/trpc/auth.changePassword")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a1")
+    #expect(request.value(forHTTPHeaderField: "X-Client") == "native")
+    #expect(try http.body() == ["currentPassword": "old-pass", "newPassword": "new-pass-1"])
+  }
+
+  @Test(arguments: [
+    #"{"result":{"data":{"ok":true}}}"#,
+    #"{"result":{"data":{"ok":true,"tokens":{"accessToken":"","refreshToken":"r3"}}}}"#,
+    "not json",
+  ])
+  func treatsAChangeWithoutTokensAsMalformed(body: String) async throws {
+    http.reply = (200, body)
+    await #expect(throws: AccountAPIError.malformed) {
+      try await api.changePassword(accessToken: "a1", current: "old-pass", new: "new-pass-1")
+    }
+  }
+
+  @Test func reportsARejectedChangeWithItsAppCode() async throws {
+    http.reply = (422, Self.error(422, "UNPROCESSABLE_CONTENT", appCode: "PASSWORD_UNCHANGED"))
+    await #expect(throws: AccountAPIError.rejected(status: 422, code: "PASSWORD_UNCHANGED")) {
+      try await api.changePassword(accessToken: "a1", current: "same-pass", new: "same-pass")
+    }
+  }
+
+  @Test func deletesTheAccountWithTheBearerTokenAndThePassword() async throws {
+    http.reply = (200, #"{"result":{"data":{"ok":true}}}"#)
+    try await api.deleteAccount(accessToken: "a1", password: "pass")
+    let request = try #require(http.requests.first)
+    #expect(request.url?.absoluteString == "https://bff.example.com/trpc/auth.deleteAccount")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a1")
+    #expect(try http.body() == ["password": "pass"])
+  }
+
+  @Test func reportsARejectedDeletion() async throws {
+    http.reply = (403, Self.error(403, "FORBIDDEN", appCode: "INVALID_PASSWORD"))
+    await #expect(throws: AccountAPIError.rejected(status: 403, code: "INVALID_PASSWORD")) {
+      try await api.deleteAccount(accessToken: "a1", password: "wrong")
+    }
+  }
+
   @Test func theSessionStoresNoCookies() {
     let configuration = URLSessionHTTPClient().session.configuration
     #expect(configuration.httpCookieStorage == nil)
