@@ -561,8 +561,7 @@ struct AccountActionTests {
     await #expect(throws: AccountActionError.signedOut) { try await changing.value }
     #expect(try vault.tokens() == nil)
     try await waitFor { api.logouts.count == 2 }
-    #expect(api.logouts.map(\.0) == ["a1", "a3"])
-    #expect(api.logouts.map(\.1) == ["r1", "r3"])
+    #expect(Set(api.logouts.map { "\($0.0) \($0.1)" }) == ["a1 r1", "a3 r3"])
   }
 
   @Test func aRenewalThatEndsAfterTheChangeCannotUndoIt() async throws {
