@@ -56,10 +56,18 @@ struct AccountAPITests {
     }
   }
 
-  @Test(arguments: [500, 503])
+  @Test(arguments: [500, 502])
   func reportsServerErrorsAsUnavailable(status: Int) async throws {
     http.reply = (status, "oops")
     await #expect(throws: AccountAPIError.unavailable) { try await api.login(email: "e", password: "p") }
+  }
+
+  @Test func keepsTheBusyAnswerSoTheScreenCanSayWhy() async throws {
+    http.reply = (503, Self.error(503, "SERVICE_UNAVAILABLE", appCode: "SERVER_BUSY"))
+    await #expect(throws: AccountAPIError.rejected(status: 503, code: "SERVER_BUSY")) {
+      try await api.login(email: "e", password: "p")
+    }
+    #expect(await api.refresh(refreshToken: "r1", refreshKey: "key") == .unavailable)
   }
 
   @Test func reportsNetworkFailuresAsUnavailable() async throws {

@@ -277,12 +277,12 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 1. `bun run dev`로 웹과 BFF를 띄운다.
 2. Xcode로 `native/ios/TooDay.xcodeproj`를 열고 시뮬레이터에서 실행한다.
 
-| 빌드 | 설정 파일 | `WEB_ORIGIN` |
-| --- | --- | --- |
-| Debug | `Config/Debug.xcconfig` | `http://localhost:3000` |
-| Release | `Config/Release.xcconfig` | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 |
+| 빌드 | 설정 파일 | `WEB_ORIGIN` | `BFF_ORIGIN` |
+| --- | --- | --- | --- |
+| Debug | `Config/Debug.xcconfig` | `http://localhost:3000` | `http://localhost:3002` |
+| Release | `Config/Release.xcconfig` | `https://app.example.com` | `https://api.example.com`. 둘 다 출시 전에 실제 값으로 바꾼다 |
 
-- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, Debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다.
+- `WEB_ORIGIN`과 `BFF_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, Debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다. `BFF_ORIGIN`은 앱이 로그인하고 표를 받는 BFF다(T444).
 - xcconfig는 `//`를 주석으로 읽으므로 `https:/$()/app.example.com`처럼 적는다.
 - Swift 파일은 `TooDay/`나 `TooDayTests/`에 넣으면 프로젝트에 들어간다. `project.pbxproj`는 고치지 않는다.
 - 새 창은 `target="_blank"` 링크만 다룬다. `window.open`은 `WKUIDelegate`가 없어 아무 일도 하지 않는다. 지금 웹에는 둘 다 없다.
