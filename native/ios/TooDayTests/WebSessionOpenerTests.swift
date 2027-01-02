@@ -102,10 +102,12 @@ extension WebKitTests {
       let opener = try #require(WebSessionOpener(bffOrigin: origin, dataStore: .nonPersistent(), timeout: .seconds(1)))
       #expect(await opener.open(ticket: ticket) == false)
       opener.timeout = .seconds(20)
-      let second = Task { await opener.open(ticket: ticket) }
-      try await Task.sleep(for: .seconds(2))
-      server.answerHeld(with: .init(status: 200))
-      #expect(await second.value)
+      let answer = Task.detached {
+        try? await Task.sleep(for: .seconds(2))
+        server.answerHeld(with: .init(status: 200))
+      }
+      #expect(await opener.open(ticket: ticket))
+      await answer.value
     }
   }
 }
