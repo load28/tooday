@@ -400,6 +400,193 @@ class AppModelBridgeTest {
         assertEquals(Screen.SignIn, model.screen)
     }
 
+    private val deferred = mutableListOf<Runnable>()
+
+    private fun heldThenSignedInAgain(screen: String, submit: (AppModel) -> Unit): Pair<AppModel, Runnable> {
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        val answers = open(model, screen)
+        submit(model)
+        val held = deferred.single()
+        deferred.clear()
+        model.endSession {}
+        assertEquals("cancelled", status(answers))
+        model.signedIn()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        assertEquals(Screen.Web, model.screen)
+        return model to held
+    }
+
+    @Test
+    fun aChangeThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() {
+        val (model, held) = heldThenSignedInAgain("change-password") { it.submitChangePassword("old-pass", "new-pass-1") {} }
+        val opens = account.opens.toList()
+        val reopened = open(model, "delete-account")
+        assertTrue(!model.accountBusy)
+        held.run()
+        assertEquals(Screen.Web, model.screen)
+        assertEquals(opens, account.opens)
+        assertEquals(AccountScreen.DeleteAccount, model.accountScreen)
+        assertTrue(reopened.isEmpty())
+    }
+
+    @Test
+    fun aDeletionThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() {
+        val (model, held) = heldThenSignedInAgain("delete-account") { it.submitDeleteAccount("pass") {} }
+        held.run()
+        assertEquals(Screen.Web, model.screen)
+        assertEquals(0, account.webDataCleared)
+    }
+
+    @Test
+    fun aDeletionWhoseWebDataClearsAfterAnotherSignInLeavesTheNewSessionAlone() {
+        val model = accountModel()
+        account.holdClear = true
+        val answers = open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        model.endSession {}
+        assertEquals("cancelled", status(answers))
+        model.signedIn()
+        assertEquals(Screen.Web, model.screen)
+        account.pendingClear?.invoke()
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun aFailedDeletionThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() {
+        account.deleteError = AccountSignedOutException()
+        val (model, held) = heldThenSignedInAgain("delete-account") { it.submitDeleteAccount("pass") {} }
+        held.run()
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun aRejectedDeletionThatEndsAfterAnotherSignInLeavesTheNewCommandRunning() {
+        account.deleteError = AccountApiException.Rejected(403, "INVALID_PASSWORD")
+        val (model, held) = heldThenSignedInAgain("delete-account") { it.submitDeleteAccount("pass") {} }
+        val reopened = open(model, "delete-account")
+        val messages = mutableListOf<AccountMessage?>()
+        model.submitDeleteAccount("other-pass") { messages += it }
+        assertTrue(model.accountBusy)
+        held.run()
+        assertTrue(model.accountBusy)
+        assertTrue(messages.isEmpty())
+        assertTrue(reopened.isEmpty())
+    }
+
+    @Test
+    fun aDeletionThatEndsWhileAnotherSignInOpensTheWebLeavesItsCookies() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        deferred.clear()
+        model.endSession {}
+        model.signedIn()
+        assertEquals(Screen.OpeningWeb, model.screen)
+        held.run()
+        assertEquals(0, account.webDataCleared)
+    }
+
+    @Test
+    fun aDeletionThatEndsAfterTheActivityClosedStillClearsTheWebData() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        model.close()
+        held.run()
+        assertEquals(1, account.webDataCleared)
+    }
+
+    @Test
+    fun aDeletionThatEndsBeforeTheSignOutFinishesStillClearsTheWebData() {
+        val deferred = mutableListOf<Runnable>()
+        val ending = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, { ending += it }, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        model.endSession {}
+        assertEquals(Screen.Web, model.screen)
+        held.run()
+        assertEquals(1, account.webDataCleared)
+    }
+
+    @Test
+    fun aDeletionThatEndsAfterTheSessionEndedStillClearsTheWebData() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        deferred.clear()
+        model.endSession {}
+        held.run()
+        assertEquals(1, account.webDataCleared)
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun aTicketThatArrivesAfterAnotherSignInOpensNothing() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        deferred.removeAt(0).run()
+        val ticket = deferred.single()
+        deferred.clear()
+        model.endSession {}
+        model.signedIn()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        val reopened = open(model, "delete-account")
+        val opens = account.opens.toList()
+        ticket.run()
+        assertEquals(opens, account.opens)
+        assertEquals(AccountScreen.DeleteAccount, model.accountScreen)
+        assertTrue(reopened.isEmpty())
+    }
+
+    @Test
+    fun aWebSessionThatOpensAfterAnotherSignInCompletesNothing() {
+        val model = accountModel()
+        account.holdOpen = true
+        open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        val late = account.pendingOpen!!
+        account.holdOpen = false
+        model.endSession {}
+        model.signedIn()
+        val reopened = open(model, "delete-account")
+        late(true)
+        assertEquals(AccountScreen.DeleteAccount, model.accountScreen)
+        assertTrue(reopened.isEmpty())
+        assertEquals(Renewal.Renewed, renew(model))
+    }
+
+    @Test
+    fun aSignedOutChangeCancelsAndShowsTheLogin() {
+        val model = accountModel()
+        account.changeError = AccountSignedOutException()
+        val answers = open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        assertEquals("cancelled", status(answers))
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
     @Test
     fun cannotCancelWhileTheActionRuns() {
         val deferred = mutableListOf<Runnable>()
