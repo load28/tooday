@@ -1,6 +1,7 @@
 import { NATIVE_PROTOCOL, type NativeCapability, nativeMethods } from '@tooday/shared';
 import { createNativeBridge, type NativeBridge } from '@/app/native-bridge/protocol';
 import type { NativeTransport } from '@/app/native-bridge/transport';
+import { onCookiesChanged } from '@/app/session-cookies';
 
 export type NativeConnection =
   | { kind: 'browser' }
@@ -19,5 +20,6 @@ export async function startNativeConnection(transport: NativeTransport | null): 
     bridge.close();
     return { kind: 'unknown' };
   }
+  onCookiesChanged(() => bridge.notify('cookies.changed'));
   return { kind: 'app', capabilities: new Set(answer.capabilities.filter(isCapability)), bridge };
 }

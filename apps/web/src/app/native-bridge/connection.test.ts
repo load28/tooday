@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startNativeConnection } from '@/app/native-bridge/connection';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { fakeTransport } from '@/app/native-bridge/transport.fixture';
+import { announceCookiesChanged } from '@/app/session-cookies';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -90,5 +91,26 @@ describe('연결 (T423)', () => {
 
     await expect(startNativeConnection(fake.transport)).resolves.toEqual({ kind: 'unknown' });
     expect(fake.listening()).toBe(0);
+  });
+});
+
+describe('쿠키가 바뀐 것을 앱에 알린다 (T457)', () => {
+  it('앱과 이어지면 그때부터 cookies.changed를 보낸다', async () => {
+    const { connecting, reply, sent } = connect();
+    announceCookiesChanged();
+    expect(sent).toHaveLength(1);
+    reply({ result: { protocol: 1, capabilities: [] } });
+    await connecting;
+    announceCookiesChanged();
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[1] ?? '')).toEqual({ jsonrpc: '2.0', method: 'cookies.changed', params: {} });
+  });
+
+  it('앱과 이어지지 못하면 보내지 않는다', async () => {
+    const { connecting, reply, sent } = connect();
+    reply({ result: { protocol: 2, capabilities: [] } });
+    await expect(connecting).resolves.toEqual({ kind: 'unknown' });
+    announceCookiesChanged();
+    expect(sent).toHaveLength(1);
   });
 });

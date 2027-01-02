@@ -369,21 +369,11 @@ describe('쿠키가 바뀌면 알린다 (T457)', () => {
     return { heard, stop };
   }
 
-  it.each(Object.entries(RENEWING))('%s가 성공하면 알린다', async (_procedure, send) => {
+  it.each(Object.entries({ ...RENEWING, ...REMOVING }))('%s가 성공하면 알린다', async (procedure, send) => {
     const { heard, stop } = listen();
     const answers = holdAnswers();
     const sending = settled(send());
-    (await answers.arrived(_procedure)).answer(200);
-    expect(await sending).toBe('ok');
-    expect(heard).toHaveBeenCalledTimes(1);
-    stop();
-  });
-
-  it.each(Object.entries(REMOVING))('%s가 성공하면 알린다', async (_procedure, send) => {
-    const { heard, stop } = listen();
-    const answers = holdAnswers();
-    const sending = settled(send());
-    (await answers.arrived(_procedure)).answer(200);
+    (await answers.arrived(procedure)).answer(200);
     expect(await sending).toBe('ok');
     expect(heard).toHaveBeenCalledTimes(1);
     stop();
