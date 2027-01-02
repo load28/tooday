@@ -461,3 +461,4 @@
 | T438 | [iOS 앱이 BFF의 인증 API를 부르는 클라이언트를 둔다](T438-ios-account-api.md) | 높음 | ✅ 완료 |
 | T439 | [CI 수동 실행을 PR마다 하지 않고 묶어서 줄인다](T439-group-manual-ci.md) | 중간 | ✅ 완료 |
 | T440 | [T439 지침의 모호한 문장 셋을 고친다](T440-manual-ci-wording.md) | 낮음 | ✅ 완료 |
+| T441 | [리뷰어 지침에 수동 실행의 예외를 적는다](T441-reviewer-manual-run-exception.md) | 낮음 | ✅ 완료 |
