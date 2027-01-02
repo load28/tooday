@@ -48,6 +48,27 @@ class AppModelBridgeTest {
         var tooOld = false
 
         override fun isTooOld() = tooOld
+
+        val changes = mutableListOf<List<String>>()
+        var changeError: Throwable? = null
+        val deletions = mutableListOf<String>()
+        var deleteError: Throwable? = null
+        var webDataCleared = 0
+
+        override fun changePassword(current: String, new: String) {
+            changes += listOf(current, new)
+            changeError?.let { throw it }
+        }
+
+        override fun deleteAccount(password: String) {
+            deletions += password
+            deleteError?.let { throw it }
+        }
+
+        override fun clearWebData(done: () -> Unit) {
+            webDataCleared += 1
+            done()
+        }
     }
 
     private val account = Account()
@@ -181,7 +202,7 @@ class AppModelBridgeTest {
         dispatcher.receive("""{"jsonrpc":"2.0","id":"1","method":"initialize","params":{"protocol":1}}""") { answers += JSONObject(it) }
         dispatcher.receive("""{"jsonrpc":"2.0","id":"2","method":"session.renew","params":{}}""") { answers += JSONObject(it) }
         dispatcher.receive("""{"jsonrpc":"2.0","id":"3","method":"session.end","params":{}}""") { answers += JSONObject(it) }
-        assertEquals("[\"session.renew\",\"session.end\"]", answers[0].getJSONObject("result").getJSONArray("capabilities").toString())
+        assertEquals("[\"session.renew\",\"session.end\",\"account.open\"]", answers[0].getJSONObject("result").getJSONArray("capabilities").toString())
         assertEquals("renewed", answers[1].getJSONObject("result").getString("status"))
         assertEquals("ended", answers[2].getJSONObject("result").getString("status"))
         assertEquals(Screen.SignIn, model.screen)
@@ -195,4 +216,149 @@ class AppModelBridgeTest {
         Dispatcher(model.bridgeHandlers).receive("""{"jsonrpc":"2.0","id":"2","method":"session.renew","params":{}}""") { answers += JSONObject(it) }
         assertEquals(1, answers.single().getJSONObject("error").getInt("code"))
     }
+
+    private val accountScreens = mutableListOf<AccountScreen?>()
+
+    private fun accountModel() =
+        AppModel(account, now, now, now, { time }, showAccount = { accountScreens += it }) {}.also { it.start() }
+
+    private fun open(model: AppModel, screen: String): MutableList<String> {
+        val answers = mutableListOf<String>()
+        Dispatcher(model.bridgeHandlers).receive(
+            """{"jsonrpc":"2.0","id":"1","method":"account.open","params":{"screen":"$screen"}}""",
+        ) { answers += it }
+        return answers
+    }
+
+    private fun status(answers: List<String>) = JSONObject(answers.single()).getJSONObject("result").getString("status")
+
+    private fun errorCode(answers: List<String>) = JSONObject(answers.single()).getJSONObject("error").getInt("code")
+
+    @Test
+    fun changingThePasswordReopensTheWebSessionAndCompletes() {
+        val model = accountModel()
+        val answers = open(model, "change-password")
+        assertEquals(AccountScreen.ChangePassword, model.accountScreen)
+        assertTrue(answers.isEmpty())
+        val messages = mutableListOf<com.example.tooday.account.AccountMessage?>()
+        model.submitChangePassword("old-pass", "new-pass-1") { messages += it }
+        assertEquals("completed", status(answers))
+        assertEquals(listOf(listOf("old-pass", "new-pass-1")), account.changes)
+        assertEquals(listOf("ticket"), account.opens)
+        assertTrue(messages.isEmpty())
+        assertNull(model.accountScreen)
+        assertEquals(listOf(AccountScreen.ChangePassword, null), accountScreens)
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun aChangedPasswordCompletesEvenWhenTheWebSessionCannotBeReopened() {
+        val model = accountModel()
+        account.ticket = WebTicketResult.Unavailable
+        val answers = open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        assertEquals("completed", status(answers))
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun aCheckOrARejectionStaysOpenWithTheMessage() {
+        val model = accountModel()
+        val answers = open(model, "change-password")
+        val messages = mutableListOf<com.example.tooday.account.AccountMessage?>()
+        model.submitChangePassword("", "new-pass-1") { messages += it }
+        account.changeError = com.example.tooday.account.AccountApiException.Rejected(403, "INVALID_PASSWORD")
+        model.submitChangePassword("wrong", "new-pass-1") { messages += it }
+        assertEquals(
+            listOf(com.example.tooday.account.AccountMessage.CurrentRequired, com.example.tooday.account.AccountMessage.InvalidPassword),
+            messages,
+        )
+        assertEquals(1, account.changes.size)
+        assertTrue(answers.isEmpty())
+        assertEquals(AccountScreen.ChangePassword, model.accountScreen)
+        assertTrue(!model.accountBusy)
+        model.cancelAccount()
+        assertEquals("cancelled", status(answers))
+    }
+
+    @Test
+    fun deletingTheAccountClearsTheWebDataAndShowsTheLogin() {
+        val model = accountModel()
+        val answers = open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        assertEquals("completed", status(answers))
+        assertEquals(listOf("pass"), account.deletions)
+        assertEquals(1, account.webDataCleared)
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun aSignedOutActionCancelsAndShowsTheLogin() {
+        val model = accountModel()
+        account.deleteError = com.example.tooday.account.AccountSignedOutException()
+        val answers = open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        assertEquals("cancelled", status(answers))
+        assertEquals(0, account.webDataCleared)
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun opensOneScreenAtATimeOnlyOverTheWebAndChecksTheScreenName() {
+        val model = accountModel()
+        val first = open(model, "change-password")
+        assertEquals(3, errorCode(open(model, "delete-account")))
+        assertEquals(-32602, errorCode(open(model, "settings")))
+        model.cancelAccount()
+        assertEquals("cancelled", status(first))
+        model.endSession {}
+        assertEquals(1, errorCode(open(model, "change-password")))
+    }
+
+    @Test
+    fun leavingTheWebOrClosingCancelsTheOpenScreen() {
+        val model = accountModel()
+        val ended = open(model, "change-password")
+        model.endSession {}
+        assertEquals("cancelled", status(ended))
+        assertNull(model.accountScreen)
+        val other = accountModel()
+        val closed = open(other, "delete-account")
+        other.close()
+        assertEquals("cancelled", status(closed))
+    }
+
+    @Test
+    fun anEndedAppSessionOrABlockCancelsTheOpenScreen() {
+        val model = accountModel()
+        val answers = open(model, "change-password")
+        account.renewal = SessionRenewal.SignedOut
+        model.cameToForeground()
+        assertEquals(Screen.SignIn, model.screen)
+        assertEquals("cancelled", status(answers))
+        account.renewal = null
+        val blocked = accountModel()
+        val held = open(blocked, "delete-account")
+        account.tooOld = true
+        blocked.checkVersion(now)
+        assertEquals(Screen.UpdateRequired, blocked.screen)
+        assertEquals("cancelled", status(held))
+    }
+
+    @Test
+    fun cannotCancelWhileTheActionRuns() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }) {}
+        model.start()
+        deferred.removeAt(0).run()
+        val answers = open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        assertTrue(model.accountBusy)
+        model.cancelAccount()
+        assertEquals(AccountScreen.ChangePassword, model.accountScreen)
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        assertEquals("completed", status(answers))
+        assertTrue(!model.accountBusy)
+    }
+
 }

@@ -1,16 +1,19 @@
 package com.example.tooday
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -20,9 +23,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.example.tooday.account.ChangePasswordView
+import com.example.tooday.account.DeleteAccountView
 import com.example.tooday.account.LoginView
 import com.example.tooday.account.SignUpForm
 import com.example.tooday.account.SignUpView
+import com.example.tooday.app.AccountScreen
 import com.example.tooday.app.AppGraph
 import com.example.tooday.app.AppModel
 import com.example.tooday.app.Screen
@@ -35,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var shell: WebShell? = null
     private var model: AppModel? = null
     private var graph: AppGraph? = null
+    private var accountDialog: Dialog? = null
     private val signUpForm = SignUpForm()
     private val backToSignIn = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -69,6 +76,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        accountDialog?.dismiss()
+        accountDialog = null
         model?.close()
         super.onDestroy()
     }
@@ -76,7 +85,13 @@ class MainActivity : ComponentActivity() {
     private fun startApp() {
         val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url).also { this.graph = it }
         lateinit var created: AppModel
-        created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this), graph.ender) { screen -> show(screen, graph, created) }
+        created = AppModel(
+            graph.account,
+            graph.worker,
+            ContextCompat.getMainExecutor(this),
+            graph.ender,
+            showAccount = { screen -> showAccount(screen, created) },
+        ) { screen -> show(screen, graph, created) }
         model = created
         created.start()
         created.checkVersion(graph.versionChecker)
@@ -109,6 +124,25 @@ class MainActivity : ComponentActivity() {
                     gravity = Gravity.CENTER
                 },
             )
+        }
+    }
+
+    private fun showAccount(screen: AccountScreen?, model: AppModel) {
+        accountDialog?.dismiss()
+        accountDialog = null
+        if (screen == null || isFinishing) return
+        val content = when (screen) {
+            AccountScreen.ChangePassword -> ChangePasswordView(this, model::submitChangePassword, model::cancelAccount).view
+            AccountScreen.DeleteAccount -> DeleteAccountView(this, model::submitDeleteAccount, model::cancelAccount).view
+        }
+        accountDialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar).apply {
+            setContentView(ScrollView(context).apply { addView(content) })
+            setCancelable(false)
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) model.cancelAccount()
+                keyCode == KeyEvent.KEYCODE_BACK
+            }
+            show()
         }
     }
 
