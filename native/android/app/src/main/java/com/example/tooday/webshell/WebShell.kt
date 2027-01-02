@@ -2,6 +2,8 @@ package com.example.tooday.webshell
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -23,6 +25,7 @@ class WebShell(
 ) {
     private val policy = LinkPolicy(webOrigin)
     private val dispatcher = Dispatcher(handlers)
+    private val main = Handler(Looper.getMainLooper())
 
     init {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -36,10 +39,12 @@ class WebShell(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.setSupportMultipleWindows(false)
         webViewClient = Navigator()
-        WebViewCompat.addWebMessageListener(this, BRIDGE_NAME, setOf(webOrigin.rule)) { _, message, _, isMainFrame, reply ->
+        WebViewCompat.addWebMessageListener(this, BRIDGE_NAME, setOf(webOrigin.bridgeRule)) { _, message, _, isMainFrame, reply ->
             if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
             val text = message.data ?: return@addWebMessageListener
-            dispatcher.receive(text) { answer -> reply.postMessage(answer) }
+            dispatcher.receive(text) { answer ->
+                if (Looper.myLooper() == Looper.getMainLooper()) reply.postMessage(answer) else main.post { reply.postMessage(answer) }
+            }
         }
     }
 
@@ -65,6 +70,3 @@ class WebShell(
 }
 
 internal fun Uri.webOrigin(): WebOrigin? = WebOrigin.of(scheme, host, port)
-
-internal val WebOrigin.rule: String
-    get() = if ((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) "$scheme://$host" else "$scheme://$host:$port"

@@ -8,6 +8,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 class DispatcherTest {
     private fun examples(): JSONObject {
@@ -103,6 +106,26 @@ class DispatcherTest {
         later!!(BridgeReply.Result(JSONObject()))
         assertEquals(1, answers.size)
         assertEquals(1, JSONObject(answers.single()).getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun answersOnceWhenTwoThreadsReplyTogether() {
+        repeat(500) {
+            var later: ((BridgeReply) -> Unit)? = null
+            val dispatcher = Dispatcher(listOf(BridgeHandler("session.renew") { _, reply -> later = reply }))
+            val answers = CopyOnWriteArrayList<String>()
+            dispatcher.receive(request("session.renew")) { answers += it }
+            val start = CountDownLatch(1)
+            val threads = List(2) {
+                thread {
+                    start.await()
+                    later!!(BridgeReply.Result(JSONObject().put("status", "renewed")))
+                }
+            }
+            start.countDown()
+            threads.forEach { it.join() }
+            assertEquals(1, answers.size)
+        }
     }
 
     @Test

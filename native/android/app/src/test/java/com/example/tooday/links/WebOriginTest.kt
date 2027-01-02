@@ -110,4 +110,12 @@ class WebOriginTest {
             assertEquals(value, origin, WebOrigin.of(url.scheme, url.host, url.port))
         }
     }
+
+    @Test
+    fun bridgeRuleDropsOnlyTheDefaultPort() {
+        assertEquals("https://app.example.com", WebOrigin("https", "app.example.com", 443).bridgeRule)
+        assertEquals("https://app.example.com:8443", WebOrigin("https", "app.example.com", 8443).bridgeRule)
+        assertEquals("http://localhost:3000", WebOrigin("http", "localhost", 3000).bridgeRule)
+        assertEquals("http://localhost", WebOrigin("http", "localhost", 80).bridgeRule)
+    }
 }

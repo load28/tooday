@@ -1,5 +1,6 @@
 package com.example.tooday.bridge
 
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -14,7 +15,7 @@ enum class BridgeError(val code: Int, val message: String) {
 }
 
 sealed class BridgeReply {
-    data class Result(val value: Any) : BridgeReply()
+    data class Result(val value: JSONObject) : BridgeReply()
     data class Failure(val error: BridgeError) : BridgeReply()
 }
 
@@ -54,12 +55,9 @@ class Dispatcher(handlers: List<BridgeHandler>) {
             answer(encode(id, BridgeReply.Failure(BridgeError.MethodNotFound)))
             return
         }
-        var answered = false
+        val answered = AtomicBoolean(false)
         val reply = { outcome: BridgeReply ->
-            if (!answered) {
-                answered = true
-                answer(encode(id, outcome))
-            }
+            if (answered.compareAndSet(false, true)) answer(encode(id, outcome))
         }
         try {
             handler.handle(params, reply)
