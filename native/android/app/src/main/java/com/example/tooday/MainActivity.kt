@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     private fun startApp() {
         val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url)
         lateinit var created: AppModel
-        created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this)) { screen -> show(screen, graph, created) }
+        created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this), graph.ender) { screen -> show(screen, graph, created) }
         model = created
         created.start()
     }
@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
             Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
             Screen.Web -> {
-                val web = shell ?: WebShell(this, configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"), openExternally = ::openExternally)
+                val web = shell ?: WebShell(this, configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"), model.bridgeHandlers, ::openExternally)
                     .also { shell = it; it.start() }
                 showContent(web.webView)
             }

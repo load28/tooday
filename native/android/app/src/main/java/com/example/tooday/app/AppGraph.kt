@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 
 class AppGraph private constructor(context: Context, bffOrigin: String) {
     val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    val ender: ExecutorService = Executors.newSingleThreadExecutor()
     val session = AccountSession(AccountApi(bffOrigin, UrlConnectionHttpClient()), TokenVault(KeystoreCipher(), accountDirectory(context)))
     private val opener = WebSessionOpener(context, bffOrigin)
 
@@ -23,6 +24,8 @@ class AppGraph private constructor(context: Context, bffOrigin: String) {
         override fun webTicket(): WebTicketResult = session.webTicket()
 
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) = opener.open(ticket, done)
+
+        override fun signOut() = session.signOut()
     }
 
     companion object {

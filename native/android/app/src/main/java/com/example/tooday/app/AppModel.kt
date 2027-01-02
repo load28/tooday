@@ -1,7 +1,11 @@
 package com.example.tooday.app
 
 import com.example.tooday.account.WebTicketResult
+import com.example.tooday.bridge.BridgeError
+import com.example.tooday.bridge.BridgeHandler
+import com.example.tooday.bridge.BridgeReply
 import java.util.concurrent.Executor
+import org.json.JSONObject
 
 enum class Screen { Starting, SignIn, OpeningWeb, Web, Failed }
 
@@ -11,12 +15,20 @@ interface AppAccount {
     fun webTicket(): WebTicketResult
 
     fun openWebSession(ticket: String, done: (Boolean) -> Unit)
+
+    fun signOut()
 }
+
+enum class Renewal(val status: String) { Renewed("renewed"), SignedOut("signed-out") }
+
+const val RENEW_COOLDOWN_MILLIS = 60_000L
 
 class AppModel(
     private val account: AppAccount,
     private val worker: Executor,
     private val main: Executor,
+    private val ender: Executor = worker,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val show: (Screen) -> Unit,
 ) {
     var screen: Screen = Screen.Starting
@@ -24,6 +36,8 @@ class AppModel(
 
     private var starting = false
     private var closed = false
+    private var renewing: MutableList<(Renewal?) -> Unit>? = null
+    private var lastRenewal: Long? = null
 
     fun close() {
         closed = true
@@ -62,6 +76,77 @@ class AppModel(
                         main.execute { move(if (opened) Screen.Web else Screen.Failed) }
                     }
                 }
+            }
+        }
+    }
+
+    val bridgeHandlers: List<BridgeHandler>
+        get() = listOf(
+            BridgeHandler("session.renew") { _, reply ->
+                main.execute {
+                    renewWebSession { renewal ->
+                        reply(
+                            if (renewal == null) BridgeReply.Failure(BridgeError.Unavailable)
+                            else BridgeReply.Result(JSONObject().put("status", renewal.status)),
+                        )
+                    }
+                }
+            },
+            BridgeHandler("session.end") { _, reply ->
+                main.execute { endSession { reply(BridgeReply.Result(JSONObject().put("status", "ended"))) } }
+            },
+        )
+
+    fun renewWebSession(done: (Renewal?) -> Unit) {
+        renewing?.let {
+            it += done
+            return
+        }
+        val last = lastRenewal
+        if (closed || screen != Screen.Web || (last != null && clock() - last < RENEW_COOLDOWN_MILLIS)) {
+            done(null)
+            return
+        }
+        val waiting = mutableListOf(done)
+        renewing = waiting
+        val finish = { renewal: Renewal? ->
+            if (renewing === waiting) renewing = null
+            waiting.forEach { it(renewal) }
+        }
+        worker.execute {
+            val ticket = account.webTicket()
+            main.execute {
+                when {
+                    closed || screen != Screen.Web -> finish(Renewal.SignedOut)
+                    ticket == WebTicketResult.SignedOut -> {
+                        move(Screen.SignIn)
+                        finish(Renewal.SignedOut)
+                    }
+                    ticket is WebTicketResult.Ticket -> account.openWebSession(ticket.value) { opened ->
+                        main.execute {
+                            when {
+                                closed || screen != Screen.Web -> finish(Renewal.SignedOut)
+                                opened -> {
+                                    lastRenewal = clock()
+                                    finish(Renewal.Renewed)
+                                }
+                                else -> finish(null)
+                            }
+                        }
+                    }
+                    else -> finish(null)
+                }
+            }
+        }
+    }
+
+    fun endSession(done: () -> Unit) {
+        ender.execute {
+            account.signOut()
+            main.execute {
+                lastRenewal = null
+                move(Screen.SignIn)
+                done()
             }
         }
     }
