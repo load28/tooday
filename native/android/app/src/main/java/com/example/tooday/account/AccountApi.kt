@@ -76,7 +76,7 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) {
 
     fun issueWebTicket(accessToken: String): String {
         val data = mutate("auth.issueWebTicket", null, accessToken)
-        val ticket = data.optString("ticket", "")
+        val ticket = data.text("ticket") ?: throw AccountApiException.Malformed
         if (!TICKET.matches(ticket)) throw AccountApiException.Malformed
         return ticket
     }
@@ -111,16 +111,18 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) {
             } catch (_: JSONException) {
                 null
             }
-        val code = details?.optString("appCode")?.takeIf { it.isNotEmpty() } ?: details?.optString("code")?.takeIf { it.isNotEmpty() }
+        val code = details?.text("appCode") ?: details?.text("code")
         throw AccountApiException.Rejected(reply.status, code)
     }
 
     private fun tokensFrom(data: JSONObject): AppTokens {
-        val access = data.optString("accessToken", "")
-        val refresh = data.optString("refreshToken", "")
-        if (access.isEmpty() || refresh.isEmpty()) throw AccountApiException.Malformed
+        val access = data.text("accessToken")
+        val refresh = data.text("refreshToken")
+        if (access == null || refresh == null) throw AccountApiException.Malformed
         return AppTokens(access, refresh)
     }
+
+    private fun JSONObject.text(name: String): String? = (opt(name) as? String)?.takeIf { it.isNotEmpty() }
 
     companion object {
         private val TICKET = Regex("^[0-9a-f]{64}$")

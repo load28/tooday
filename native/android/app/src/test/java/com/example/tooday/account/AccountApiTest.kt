@@ -49,7 +49,15 @@ class AccountApiTest {
 
     @Test
     fun treatsMissingOrEmptyTokensAsMalformed() {
-        for (data in listOf("""{"user":{}}""", """{"accessToken":"","refreshToken":"r"}""", """{"accessToken":"a","refreshToken":""}""")) {
+        val bodies = listOf(
+            """{"user":{}}""",
+            """{"accessToken":"","refreshToken":"r"}""",
+            """{"accessToken":"a","refreshToken":""}""",
+            """{"accessToken":1,"refreshToken":2}""",
+            """{"accessToken":null,"refreshToken":null}""",
+            """{"accessToken":"a","refreshToken":true}""",
+        )
+        for (data in bodies) {
             http.reply = HttpReply(200, """{"result":{"data":$data}}""")
             assertThrows(AccountApiException.Malformed::class.java) { api.login("e", "p") }
         }
@@ -127,6 +135,29 @@ class AccountApiTest {
             http.reply = HttpReply(200, """{"result":{"data":{"ticket":"$value"}}}""")
             assertThrows(value, AccountApiException.Malformed::class.java) { api.issueWebTicket("a1") }
         }
+    }
+
+    @Test
+    fun rejectsATicketThatIsNotText() {
+        for (value in listOf("null", "1", "[\"$ticket\"]")) {
+            http.reply = HttpReply(200, """{"result":{"data":{"ticket":$value}}}""")
+            assertThrows(value, AccountApiException.Malformed::class.java) { api.issueWebTicket("a1") }
+        }
+    }
+
+    @Test
+    fun readsOnlyTextErrorCodes() {
+        http.reply = HttpReply(409, """{"error":{"data":{"code":"CONFLICT","appCode":null}}}""")
+        assertEquals(AccountApiException.Rejected(409, "CONFLICT"), assertThrows(AccountApiException.Rejected::class.java) { api.login("e", "p") })
+        http.reply = HttpReply(400, """{"error":{"data":{"code":7}}}""")
+        assertEquals(AccountApiException.Rejected(400, null), assertThrows(AccountApiException.Rejected::class.java) { api.login("e", "p") })
+    }
+
+    @Test
+    fun handlesAnErrorBodyThatIsNotJson() {
+        http.reply = HttpReply(429, "<html>Too Many Requests</html>")
+        assertEquals(AccountApiException.Rejected(429, null), assertThrows(AccountApiException.Rejected::class.java) { api.login("e", "p") })
+        assertEquals(RefreshOutcome.Unavailable, api.refresh("r1", "key"))
     }
 
     @Test
