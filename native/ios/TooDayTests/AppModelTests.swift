@@ -592,6 +592,23 @@ struct AppModelAccountTests {
     #expect(model.accountScreen == nil)
   }
 
+  @Test func anEndedAppSessionOrABlockCancelsTheOpenScreen() async throws {
+    let model = await onWeb()
+    let answer = try await opened(model, .changePassword)
+    probe.renewal = .signedOut
+    await model.cameToForeground()
+    #expect(model.screen == .signIn)
+    #expect(try await answer.value == .cancelled)
+    probe.renewal = nil
+    let blocked = await onWeb()
+    let held = try await opened(blocked, .deleteAccount)
+    probe.tooOld = true
+    await blocked.checkVersion()
+    #expect(blocked.screen == .updateRequired)
+    #expect(try await held.value == .cancelled)
+    #expect(blocked.accountScreen == nil)
+  }
+
   @Test func cannotCancelWhileTheActionRuns() async throws {
     let model = await onWeb()
     probe.holdTicket = true
