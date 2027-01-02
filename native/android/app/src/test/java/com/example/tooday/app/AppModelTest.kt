@@ -103,6 +103,22 @@ class AppModelTest {
     }
 
     @Test
+    fun aClosedModelIgnoresLateResultsAndNewRequests() {
+        val queued = mutableListOf<Runnable>()
+        val deferred = AppModel(probe, { queued += it }, now) { shown += it }
+        probe.model = deferred
+        deferred.signedIn()
+        deferred.close()
+        queued.removeAt(0).run()
+        deferred.signedIn()
+        deferred.retry()
+        deferred.start()
+        assertTrue(queued.isEmpty())
+        assertTrue(probe.opens.isEmpty())
+        assertEquals(listOf(Screen.OpeningWeb), shown)
+    }
+
+    @Test
     fun retriesOnlyAfterAFailure() {
         model.start()
         model.retry()

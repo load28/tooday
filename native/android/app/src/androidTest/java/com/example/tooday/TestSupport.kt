@@ -6,6 +6,10 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
+import com.example.tooday.account.AppTokens
+import com.example.tooday.account.KeystoreCipher
+import com.example.tooday.account.TokenVault
+import com.example.tooday.app.AppGraph
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -60,13 +64,13 @@ fun View.screenRect(): android.graphics.Rect {
     return android.graphics.Rect(location[0], location[1], location[0] + width, location[1] + height)
 }
 
+private fun testVault(): TokenVault =
+    TokenVault(KeystoreCipher(), AppGraph.accountDirectory(InstrumentationRegistry.getInstrumentation().targetContext))
+
 fun signInForTest() {
-    val context = InstrumentationRegistry.getInstrumentation().targetContext
-    com.example.tooday.account.TokenVault(com.example.tooday.account.KeystoreCipher(), MainActivity.accountDirectory(context))
-        .save(com.example.tooday.account.AppTokens("test-access", "test-refresh"))
+    testVault().save(AppTokens("test-access", "test-refresh"))
 }
 
 fun signOutForTest() {
-    val context = InstrumentationRegistry.getInstrumentation().targetContext
-    com.example.tooday.account.TokenVault(com.example.tooday.account.KeystoreCipher(), MainActivity.accountDirectory(context)).clear()
+    testVault().clear()
 }

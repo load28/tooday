@@ -14,32 +14,23 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import androidx.core.content.ContextCompat
-import com.example.tooday.account.AccountApi
-import com.example.tooday.account.AccountSession
-import com.example.tooday.account.KeystoreCipher
 import com.example.tooday.account.LoginView
-import com.example.tooday.account.TokenVault
-import com.example.tooday.account.UrlConnectionHttpClient
-import com.example.tooday.account.WebSessionOpener
-import com.example.tooday.account.WebTicketResult
-import com.example.tooday.app.AppAccount
+import com.example.tooday.app.AppGraph
 import com.example.tooday.app.AppModel
 import com.example.tooday.app.Screen
 import com.example.tooday.links.WebOrigin
 import com.example.tooday.webshell.ShellGate
 import com.example.tooday.webshell.WebShell
-import java.io.File
-import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
-    private val worker = Executors.newSingleThreadExecutor()
     private lateinit var container: FrameLayout
     private var shell: WebShell? = null
+    private var model: AppModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,31 +48,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        worker.shutdown()
+        model?.close()
         super.onDestroy()
     }
 
     private fun startApp() {
-        val bffOrigin = configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url
-        val session = AccountSession(AccountApi(bffOrigin, UrlConnectionHttpClient()), TokenVault(KeystoreCipher(), accountDirectory(this)))
-        val opener = WebSessionOpener(this, bffOrigin)
-        val account = object : AppAccount {
-            override fun isSignedIn() = session.isSignedIn
-
-            override fun webTicket(): WebTicketResult = session.webTicket()
-
-            override fun openWebSession(ticket: String, done: (Boolean) -> Unit) = opener.open(ticket, done)
-        }
-        lateinit var model: AppModel
-        model = AppModel(account, worker, ContextCompat.getMainExecutor(this)) { screen -> show(screen, session, model) }
-        model.start()
+        val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url)
+        lateinit var created: AppModel
+        created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this)) { screen -> show(screen, graph, created) }
+        model = created
+        created.start()
     }
 
-    private fun show(screen: Screen, session: AccountSession, model: AppModel) {
+    private fun show(screen: Screen, graph: AppGraph, model: AppModel) {
         if (screen != Screen.Web) shell = null
         when (screen) {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
-            Screen.SignIn -> showContent(LoginView(this, session::signIn, worker) { model.signedIn() }.view)
+            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
             Screen.Web -> {
                 val web = shell ?: WebShell(this, configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"), openExternally = ::openExternally)
                     .also { shell = it; it.start() }
@@ -153,8 +136,4 @@ class MainActivity : ComponentActivity() {
 
     private fun playStorePage(packageName: String): Uri =
         Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
-
-    companion object {
-        fun accountDirectory(context: android.content.Context): File = File(context.noBackupFilesDir, "account")
-    }
 }
