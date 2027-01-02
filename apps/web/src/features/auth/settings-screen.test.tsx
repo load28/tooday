@@ -45,7 +45,7 @@ function renderSettings() {
       <AuthServerCacheProvider cache={cache}>
         <SettingsStoreProvider>
           <Suspense fallback={null}>
-            <SettingsScreen />
+            <SettingsScreen openAccountScreen={async () => 'not-in-app'} />
           </Suspense>
         </SettingsStoreProvider>
       </AuthServerCacheProvider>
