@@ -52,6 +52,18 @@ struct LoginModelTests {
     #expect(calls.received.isEmpty)
   }
 
+  @Test(arguments: [
+    (String(repeating: "😀", count: 122) + "@example.com", "secret", LoginModel.Message.emailTooLong),
+    ("one@example.com", String(repeating: "😀", count: 513), .passwordTooLong),
+  ])
+  func countsLengthsInUtf16UnitsLikeTheWeb(email: String, password: String, expected: LoginModel.Message) async {
+    let model = model()
+    model.email = email
+    model.password = password
+    #expect(await model.submit() == false)
+    #expect(model.message == expected)
+  }
+
   @Test func acceptsInputAtTheLimits() async {
     let model = model()
     model.email = String(repeating: "a", count: 242) + "@example.com"

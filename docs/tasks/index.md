@@ -465,4 +465,5 @@
 | T442 | [iOS 앱이 세션을 한 곳에서 갱신하고 갱신 키를 먼저 적는다](T442-ios-account-session.md) | 높음 | ✅ 완료 |
 | T443 | [iOS 앱이 숨은 WebView로 표를 웹 세션 쿠키로 바꾼다](T443-ios-web-session-opener.md) | 높음 | ✅ 완료 |
 | T444 | [iOS 앱에 BFF 주소 설정과 네이티브 로그인 화면을 둔다](T444-ios-login-screen.md) | 높음 | ✅ 완료 |
+| T445 | [iOS 앱이 켤 때 로그인 화면과 웹 중 하나를 고르고, 로그인하면 웹 세션을 만든다](T445-ios-app-flow.md) | 높음 | ✅ 완료 |
 | T446 | [Android 앱이 토큰을 Keystore 키로 암호화해 둔다](T446-android-token-vault.md) | 높음 | ✅ 완료 |
