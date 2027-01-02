@@ -361,7 +361,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 - **`account.open`은 사람이 화면에 머무는 만큼 기다린다.** 시간 제한이 없다. 앱이 알리지 않았거나 앱과 이어졌는지 모르면 웹 시트를 그대로 연다.
   답을 기다리는 동안 웹은 두 버튼을 막는다. 비밀번호를 바꾸면 앱이 새 토큰으로 웹 세션을 다시 만든 뒤 `completed`로 답하고, 웹은 바꿨다는 안내만 보인다.
   계정을 지우면 앱이 토큰을 지우고 로그인 화면으로 가며, 웹은 세션과 사용자 데이터를 비운다. 앱이 오류로 답하면 웹은 일반 오류 문구를 보인다([T463](tasks/T463-web-account-open.md)).
-  Android는 웹 위의 전체 화면으로 열고, 계정을 지우면 WebView의 저장소와 쿠키를 모두 지운다([T467](tasks/T467-android-account-screens.md)).
+  iOS는 웹 위의 시트로, Android는 웹 위의 전체 화면으로 연다. 계정을 지우면 WebView의 웹 데이터를 모두 지운다([T465](tasks/T465-ios-account-screens.md), [T467](tasks/T467-android-account-screens.md)).
 
 ### 무엇을 어떤 길로
 
