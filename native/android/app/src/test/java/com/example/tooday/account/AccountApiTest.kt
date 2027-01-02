@@ -205,6 +205,45 @@ class AccountApiTest {
     }
 
     @Test
+    fun changesThePasswordWithTheBearerTokenAndReturnsTheNewTokens() {
+        http.reply = HttpReply(200, """{"result":{"data":{"ok":true,"tokens":{"accessToken":"a3","refreshToken":"r3"}}}}""")
+        assertEquals(AppTokens("a3", "r3"), api.changePassword("a1", "old-pass", "new-pass-1"))
+        val request = http.requests.single()
+        assertEquals("https://bff.example.com/trpc/auth.changePassword", request.url)
+        assertEquals("Bearer a1", request.headers["Authorization"])
+        assertEquals("native", request.headers["X-Client"])
+        assertEquals("old-pass", body().getString("currentPassword"))
+        assertEquals("new-pass-1", body().getString("newPassword"))
+    }
+
+    @Test
+    fun treatsAChangeWithoutTokensAsMalformed() {
+        for (value in listOf("""{"ok":true}""", """{"ok":true,"tokens":{"accessToken":"","refreshToken":"r3"}}""", """{"ok":true,"tokens":"a3"}""")) {
+            http.reply = HttpReply(200, """{"result":{"data":$value}}""")
+            assertThrows(value, AccountApiException.Malformed::class.java) { api.changePassword("a1", "old-pass", "new-pass-1") }
+        }
+    }
+
+    @Test
+    fun reportsARejectedChangeWithItsAppCode() {
+        http.reply = HttpReply(422, """{"error":{"data":{"code":"UNPROCESSABLE_CONTENT","appCode":"PASSWORD_UNCHANGED"}}}""")
+        assertEquals(
+            AccountApiException.Rejected(422, "PASSWORD_UNCHANGED"),
+            assertThrows(AccountApiException.Rejected::class.java) { api.changePassword("a1", "same", "same") },
+        )
+    }
+
+    @Test
+    fun deletesTheAccountWithTheBearerTokenAndThePassword() {
+        http.reply = HttpReply(200, """{"result":{"data":{"ok":true}}}""")
+        api.deleteAccount("a1", "pass")
+        val request = http.requests.single()
+        assertEquals("https://bff.example.com/trpc/auth.deleteAccount", request.url)
+        assertEquals("Bearer a1", request.headers["Authorization"])
+        assertEquals("pass", body().getString("password"))
+    }
+
+    @Test
     fun logsOutWithTheRefreshToken() {
         http.reply = HttpReply(200, """{"result":{"data":{"ok":true}}}""")
         api.logout("a1", "r1")

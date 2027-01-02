@@ -19,7 +19,13 @@ interface AccountService {
     fun issueWebTicket(accessToken: String): String
 
     fun logout(accessToken: String, refreshToken: String)
+
+    fun changePassword(accessToken: String, current: String, new: String): AppTokens
+
+    fun deleteAccount(accessToken: String, password: String)
 }
+
+class AccountSignedOutException : Exception("signed out")
 
 enum class SessionRenewal { Renewed, SignedOut, Unavailable }
 
@@ -66,6 +72,59 @@ class AccountSession(
             vault.tokens().also { vault.clear() }
         } ?: return
         revoker.execute { runCatching { api.logout(tokens.accessToken, tokens.refreshToken) } }
+    }
+
+    fun changePassword(current: String, new: String) {
+        val (started, held) = synchronized(lock) { generation to vault.tokens() }
+        val tokens = authorized(started, held) { api.changePassword(it, current, new) }
+        val adopted = synchronized(lock) {
+            if (started != generation) {
+                false
+            } else {
+                startNewSession()
+                vault.discardPendingRefreshKey()
+                vault.save(tokens)
+                true
+            }
+        }
+        if (!adopted) {
+            revoker.execute { runCatching { api.logout(tokens.accessToken, tokens.refreshToken) } }
+            throw AccountSignedOutException()
+        }
+    }
+
+    fun deleteAccount(password: String) {
+        val (started, held) = synchronized(lock) { generation to vault.tokens() }
+        authorized(started, held) { api.deleteAccount(it, password) }
+        synchronized(lock) {
+            if (started == generation) {
+                startNewSession()
+                vault.clear()
+            }
+        }
+    }
+
+    private fun <T> authorized(started: Int, held: AppTokens?, operation: (String) -> T): T {
+        val tokens = held ?: throw AccountSignedOutException()
+        try {
+            return operation(tokens.accessToken)
+        } catch (error: AccountApiException.Rejected) {
+            if (error.status != 401) throw error
+        }
+        if (!isCurrent(started)) throw AccountSignedOutException()
+        when (renew()) {
+            SessionRenewal.SignedOut -> throw AccountSignedOutException()
+            SessionRenewal.Unavailable -> throw AccountApiException.Unavailable
+            SessionRenewal.Renewed -> Unit
+        }
+        val renewed = vault.tokens()
+        if (!isCurrent(started) || renewed == null) throw AccountSignedOutException()
+        try {
+            return operation(renewed.accessToken)
+        } catch (error: AccountApiException.Rejected) {
+            if (error.status == 401) throw AccountApiException.Unavailable
+            throw error
+        }
     }
 
     fun renew(): SessionRenewal {
