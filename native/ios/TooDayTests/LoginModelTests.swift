@@ -34,10 +34,38 @@ struct LoginModelTests {
   @Test func asksForTheEmailFirst() async {
     let model = model()
     model.email = "   "
-    model.password = "secret"
     #expect(await model.submit() == false)
     #expect(model.message == .emailRequired)
     #expect(calls.received.isEmpty)
+  }
+
+  @Test(arguments: [
+    (String(repeating: "a", count: 243) + "@example.com", "secret", LoginModel.Message.emailTooLong),
+    ("one@example.com", String(repeating: "p", count: 1025), .passwordTooLong),
+  ])
+  func stopsInputTheServerWouldRefuse(email: String, password: String, expected: LoginModel.Message) async {
+    let model = model()
+    model.email = email
+    model.password = password
+    #expect(await model.submit() == false)
+    #expect(model.message == expected)
+    #expect(calls.received.isEmpty)
+  }
+
+  @Test func acceptsInputAtTheLimits() async {
+    let model = model()
+    model.email = String(repeating: "a", count: 242) + "@example.com"
+    model.password = String(repeating: "p", count: 1024)
+    #expect(await model.submit())
+  }
+
+  @Test func clearsAnEarlierMessageAfterSigningIn() async {
+    let model = model()
+    model.email = "one@example.com"
+    #expect(await model.submit() == false)
+    model.password = "secret"
+    #expect(await model.submit())
+    #expect(model.message == nil)
   }
 
   @Test func asksForThePassword() async {
@@ -50,11 +78,15 @@ struct LoginModelTests {
 
   @Test(arguments: [
     (AccountAPIError.rejected(status: 401, code: "INVALID_CREDENTIALS"), LoginModel.Message.invalidCredentials),
-    (AccountAPIError.rejected(status: 400, code: "BAD_REQUEST"), .invalidCredentials),
+    (AccountAPIError.rejected(status: 401, code: "UNAUTHORIZED"), .invalidCredentials),
+    (AccountAPIError.rejected(status: 400, code: "BAD_REQUEST"), .unexpected),
     (AccountAPIError.rejected(status: 429, code: "TOO_MANY_REQUESTS"), .rateLimited),
     (AccountAPIError.rejected(status: 403, code: "RATE_LIMITED"), .rateLimited),
-    (AccountAPIError.unavailable, .unavailable),
-    (AccountAPIError.malformed, .unavailable),
+    (AccountAPIError.rejected(status: 503, code: "SERVER_BUSY"), .serverBusy),
+    (AccountAPIError.rejected(status: 503, code: "SERVICE_UNAVAILABLE"), .serverBusy),
+    (AccountAPIError.rejected(status: 403, code: "FORBIDDEN"), .unexpected),
+    (AccountAPIError.unavailable, .unexpected),
+    (AccountAPIError.malformed, .unexpected),
   ])
   func showsAMessageForAFailure(error: AccountAPIError, expected: LoginModel.Message) async {
     let model = model(failing: error)
@@ -67,7 +99,10 @@ struct LoginModelTests {
   }
 
   @Test func everyMessageHasText() {
-    let all: [LoginModel.Message] = [.emailRequired, .passwordRequired, .invalidCredentials, .rateLimited, .unavailable]
+    let all: [LoginModel.Message] = [
+      .emailRequired, .emailTooLong, .passwordRequired, .passwordTooLong, .invalidCredentials, .rateLimited, .serverBusy,
+      .unexpected,
+    ]
     #expect(Set(all.map(\.text)).count == all.count)
   }
 }
