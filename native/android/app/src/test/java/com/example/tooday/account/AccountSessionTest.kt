@@ -606,6 +606,24 @@ class AccountSessionTest {
     }
 
     @Test
+    fun aSignInDuringTheFirstRequestSkipsTheRenewal() {
+        vault.save(old)
+        api.changeGate = CountDownLatch(1)
+        api.changeAnswers += unauthorized
+        api.loginResult = { AppTokens("b1", "s1") }
+        val session = session()
+        var failure: Throwable? = null
+        val changing = thread { failure = runCatching { session.changePassword("old-pass", "new-pass-1") }.exceptionOrNull() }
+        waitFor { api.actionWaiting.get() == 1 }
+        session.signIn("other@example.com", "p")
+        api.changeGate?.countDown()
+        changing.join(10_000)
+        assertTrue(failure is AccountSignedOutException)
+        assertTrue(api.refreshes.isEmpty())
+        assertEquals(AppTokens("b1", "s1"), vault.tokens())
+    }
+
+    @Test
     fun aSignOutDuringTheChangeDropsAndRevokesTheNewTokens() {
         vault.save(old)
         api.changeGate = CountDownLatch(1)
