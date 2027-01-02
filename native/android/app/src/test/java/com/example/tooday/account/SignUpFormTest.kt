@@ -22,6 +22,11 @@ class SignUpFormTest {
             Triple("가".repeat(51), "one@example.com", "password-1") to SignUpMessage.NameTooLong,
             Triple("하나", "not-an-email", "password-1") to SignUpMessage.EmailInvalid,
             Triple("하나", "one@example", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "one@example.c", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "o'neil@example.com", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "한글@example.com", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "a..b@example.com", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "one@exa_mple.com", "password-1") to SignUpMessage.EmailInvalid,
             Triple("하나", "a".repeat(243) + "@example.com", "password-1") to SignUpMessage.EmailTooLong,
             Triple("하나", "one@example.com", "short") to SignUpMessage.PasswordTooShort,
             Triple("하나", "one@example.com", "p".repeat(129)) to SignUpMessage.PasswordTooLong,
@@ -32,6 +37,25 @@ class SignUpFormTest {
             assertEquals(input.toString(), expected, checked.problem)
             assertNull(checked.request)
         }
+    }
+
+    @Test
+    fun acceptsInputAtTheLimits() {
+        val cases = listOf(
+            Triple("가".repeat(50), "one@example.com", "password"),
+            Triple("하나", "a".repeat(242) + "@example.com", "password"),
+            Triple("하나", "first.last+tag@sub-domain.example.co", "😀".repeat(4)),
+            Triple("하나", "one@example.com", "p".repeat(128)),
+            Triple("😀".repeat(25), "one@example.com", "😀".repeat(64)),
+        )
+        for (input in cases) assertNull(input.toString(), form.check(input.first, input.second, input.third).problem)
+    }
+
+    @Test
+    fun keepsAKeyForEachContentLikeTheWeb() {
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
     }
 
     @Test

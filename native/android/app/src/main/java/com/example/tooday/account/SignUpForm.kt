@@ -19,20 +19,21 @@ enum class SignUpMessage {
 class SignUpForm(private val newKey: () -> String = { UUID.randomUUID().toString() }) {
     data class Checked(val request: SignUpRequest?, val problem: SignUpMessage?)
 
-    private var pending: Pair<List<String>, String>? = null
+    private val keys = mutableMapOf<List<String>, String>()
+    private var last: List<String>? = null
 
     fun check(name: String, email: String, password: String): Checked {
         val trimmedName = name.trim()
         val trimmedEmail = email.trim()
         problem(trimmedName, trimmedEmail, password)?.let { return Checked(null, it) }
         val content = listOf(trimmedName, trimmedEmail, password)
-        val key = pending?.takeIf { it.first == content }?.second ?: newKey()
-        pending = content to key
+        val key = keys.getOrPut(content, newKey)
+        last = content
         return Checked(SignUpRequest(trimmedName, trimmedEmail, password, key), null)
     }
 
     fun settled() {
-        pending = null
+        last?.let { keys.remove(it) }
     }
 
     fun failed(error: Throwable): SignUpMessage {
@@ -44,7 +45,7 @@ class SignUpForm(private val newKey: () -> String = { UUID.randomUUID().toString
         const val MAX_NAME_LENGTH = 50
         const val MIN_PASSWORD_LENGTH = 8
         const val MAX_PASSWORD_LENGTH = 128
-        private val EMAIL = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        private val EMAIL = Regex("^[A-Za-z0-9_+-]+(?:\\.[A-Za-z0-9_+-]+)*@[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*\\.[A-Za-z]{2,}$")
 
         fun problem(name: String, email: String, password: String): SignUpMessage? =
             when {
