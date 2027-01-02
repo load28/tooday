@@ -109,16 +109,21 @@ main에 머지된 뒤와 수동 실행(`workflow_dispatch`) 때 돈다([T427](ta
   iOS나 브리지 계약(`packages/shared/src/native-bridge*`)을 바꾸면 시뮬레이터 테스트
   (`xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-`, macOS 27에서는 Xcode 27 이상), Android를 바꾸면 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`와
   에뮬레이터 테스트(`./gradlew connectedDebugAndroidTest`, 에뮬레이터를 켠 뒤)를 돌린다.
-- 로컬에서 검사할 수 없는 곳(`deploy/**`, `.github/**`, `scripts/ci/**`, Dockerfile — kustomize·helm·terraform·Docker 빌드가
-  필요하다)을 바꾼 PR은 머지 전에 `gh workflow run <워크플로> --ref <브랜치>`로 돌려 초록을 본다. `scripts/ci/**`·`deploy/**`·
-  Dockerfile이면 `test.yml`, 워크플로 파일이면 그 파일이다. 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 브랜치에서
-  돌리지 않는다(OIDC 신뢰가 main만 허용한다). `images.yml`을 바꿨으면 `test.yml`의 `images` job을 본다.
-- 네이티브 워크플로(iOS `native.yml`, Android `native-android.yml`)는 시뮬레이터·에뮬레이터 테스트가 오래 걸려 main 푸시에서도 돌지 않고 수동 실행만 남는다([T437](tasks/T437-skip-ios-ci.md)).
-  로컬의 iOS·Android 검사가 대신하고, 두 워크플로를 바꾼 PR도 로컬 결과로 머지한다. CI에서 다시 돌릴 필요가 생기면 트리거를 되살린다.
-- Dependabot PR도 PR에서는 비밀값 검사만 돈다. 머지 전에 바뀐 생태계에 맞는 로컬 검사를 돌리고, 워크플로 액션이나
-  Docker 기반 이미지면 `test.yml`을 수동으로 돌린다.
+- 수동 실행(`gh workflow run`)은 PR마다 하지 않는다. 한 번에 오래 걸려 기다림이 쌓이기 때문이다([T439](tasks/T439-group-manual-ci.md)).
+  - 로컬에서 검사할 수 없는 곳(`deploy/**`, `.github/**`, `scripts/ci/**`, Dockerfile — kustomize·helm·terraform·Docker 빌드가
+    필요하다)을 바꾼 PR도 로컬에서 되는 검사(바꾼 곳의 `scripts` 테스트, `bun scripts/ci/check-pr-workflow-keys.ts .github/workflows`)와
+    리뷰로 머지한다. CI로만 볼 수 있는 부분은 머지 뒤 main 푸시의 CI(`test.yml`, `security.yml`)가 본다.
+  - 이런 PR이 여럿이면 잇달아 머지하고 main CI를 한 번 본다. 새 푸시가 앞선 실행을 취소하므로(`cancel-in-progress`) 마지막 실행 하나가
+    묶음 전체를 본다. 빨가면 다음 머지보다 먼저 고친다.
+  - 네이티브 워크플로(iOS `native.yml`, Android `native-android.yml`)는 시뮬레이터·에뮬레이터 테스트가 오래 걸려 main 푸시에서도 돌지 않고
+    수동 실행만 남는다([T437](tasks/T437-skip-ios-ci.md)). 로컬의 iOS·Android 검사가 대신한다. CI로 볼 필요가 있으면 PR마다가 아니라
+    회차 끝에 main에서 한 번 돌린다(`gh workflow run native.yml --ref main`).
+  - 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 main 푸시로만 돈다(OIDC 신뢰가 main만 허용한다). `images.yml`을 바꿨으면
+    main CI에서 `test.yml`의 `images` job을 본다.
+  - 수동 실행이 꼭 PR 전에 필요하다고 판단되면(되돌리기 어려운 배포 설정 등) 그 까닭을 태스크 문서에 적고 묶음에서 한 번만 돌린다.
+- Dependabot PR도 PR에서는 비밀값 검사만 돈다. 머지 전에 바뀐 생태계에 맞는 로컬 검사를 돌리고, CI로만 볼 수 있는 것은 main CI가 본다.
   검사 절차상 PR마다 돌아야 할 검사가 새로 생기면 `secrets.yml`처럼 PR 트리거를 둔다.
-- 머지 조건: 필수 지적 없음, 로컬 검사 통과(태스크 문서에 결과), PR의 비밀값 검사 초록, 수동 실행이 필요한 PR은 그 결과 초록, 충돌 없음.
+- 머지 조건: 필수 지적 없음, 로컬 검사 통과(태스크 문서에 결과), PR의 비밀값 검사 초록, 충돌 없음.
 - 머지 뒤 main의 CI를 확인한다. 빨가면 다음 머지보다 먼저 고친다.
 
 ### 테스트와 변이
