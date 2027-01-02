@@ -5,6 +5,10 @@ import Testing
 
 @MainActor
 struct AppModelTests {
+  init(probe: Probe = Probe()) {
+    self.probe = probe
+  }
+
   final class Probe {
     var signedIn = false
     var forgot = 0
@@ -12,12 +16,18 @@ struct AppModelTests {
     var opens: [String] = []
     var opened = true
     var forgetFails = false
+    var signOuts = 0
+    var ticketGate: CheckedContinuation<Void, Never>?
+    var holdTicket = false
+    var tickets = 0
+    var openGate: CheckedContinuation<Void, Never>?
+    var holdOpen = false
     var screens: [AppModel.Screen] = []
   }
 
-  let probe = Probe()
+  let probe: Probe
 
-  func model() -> AppModel {
+  func model(now: @escaping () -> Date = Date.init) -> AppModel {
     let probe = self.probe
     var made: AppModel?
     let model = AppModel(
@@ -30,14 +40,18 @@ struct AppModelTests {
         signIn: { _, _ in probe.signedIn = true },
         webTicket: {
           if let made { probe.screens.append(made.screen) }
+          probe.tickets += 1
+          if probe.holdTicket { await withCheckedContinuation { probe.ticketGate = $0 } }
           return probe.ticket
         },
         openWebSession: { ticket in
           if let made { probe.screens.append(made.screen) }
+          if probe.holdOpen { await withCheckedContinuation { probe.openGate = $0 } }
           probe.opens.append(ticket)
           return probe.opened
-        }
-      ))
+        },
+        signOut: { probe.signOuts += 1 }
+      ), now: now)
     made = model
     return model
   }
@@ -126,5 +140,127 @@ struct AppModelTests {
     await model.retry()
     #expect(model.screen == .signIn)
     #expect(probe.opens.isEmpty)
+  }
+}
+
+@MainActor
+struct AppModelBridgeTests {
+  final class Clock {
+    var now = Date(timeIntervalSince1970: 1_000)
+  }
+
+  let probe = AppModelTests.Probe()
+  let clock = Clock()
+
+  func onWeb() async -> AppModel {
+    probe.signedIn = true
+    let model = AppModelTests(probe: probe).model { [clock] in clock.now }
+    await model.start(protectedDataAvailable: true)
+    return model
+  }
+
+  @Test func renewsTheWebSessionWithAFreshTicket() async throws {
+    let model = await onWeb()
+    #expect(try await model.renewWebSession() == .renewed)
+    #expect(probe.opens == ["ticket"])
+    #expect(model.screen == .web)
+  }
+
+  @Test func saysSignedOutAndShowsTheLoginWhenTheAppSessionIsGone() async throws {
+    let model = await onWeb()
+    probe.ticket = .signedOut
+    #expect(try await model.renewWebSession() == .signedOut)
+    #expect(model.screen == .signIn)
+    #expect(probe.opens.isEmpty)
+  }
+
+  @Test func failsWhenNoTicketOrNoSession() async throws {
+    let model = await onWeb()
+    probe.ticket = .unavailable
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    probe.ticket = .ticket("ticket")
+    probe.opened = false
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    #expect(model.screen == .web)
+  }
+
+  @Test func refusesToRenewAgainWithinAMinute() async throws {
+    let model = await onWeb()
+    #expect(try await model.renewWebSession() == .renewed)
+    clock.now += 59
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    clock.now += 2
+    #expect(try await model.renewWebSession() == .renewed)
+    #expect(probe.opens.count == 2)
+  }
+
+  @Test func refusesWhenTheWebIsNotShown() async throws {
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    #expect(probe.tickets == 0)
+  }
+
+  @Test func concurrentRenewalsShareOneTicket() async throws {
+    let model = await onWeb()
+    probe.holdTicket = true
+    async let first = model.renewWebSession()
+    async let second = model.renewWebSession()
+    try await waitUntil { probe.ticketGate != nil }
+    probe.ticketGate?.resume()
+    #expect(try await first == .renewed)
+    #expect(try await second == .renewed)
+    #expect(probe.tickets == 1)
+  }
+
+  @Test func endingTheSessionSignsOutAndShowsTheLogin() async throws {
+    let model = await onWeb()
+    await model.endSession()
+    #expect(probe.signOuts == 1)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func anEndDuringARenewalWinsOverTheRenewal() async throws {
+    let model = await onWeb()
+    probe.holdTicket = true
+    async let renewal = model.renewWebSession()
+    try await waitUntil { probe.ticketGate != nil }
+    await model.endSession()
+    probe.ticketGate?.resume()
+    #expect(try await renewal == .signedOut)
+    #expect(probe.opens.isEmpty)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func anEndWhileTheWebSessionOpensWinsOverTheRenewal() async throws {
+    let model = await onWeb()
+    probe.holdOpen = true
+    async let renewal = model.renewWebSession()
+    try await waitUntil { probe.openGate != nil }
+    await model.endSession()
+    probe.openGate?.resume()
+    #expect(try await renewal == .signedOut)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func aFailedRenewalDoesNotStartTheCooldown() async throws {
+    let model = await onWeb()
+    probe.opened = false
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    probe.opened = true
+    #expect(try await model.renewWebSession() == .renewed)
+  }
+
+  @Test func theBridgeAdvertisesAndAnswersBothMethods() async throws {
+    let model = await onWeb()
+    let dispatcher = Dispatcher(handlers: model.bridgeHandlers)
+    let initialize = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.initialize(id: "1"))))
+    let capabilities = try #require(initialize.object?["result"]?.object?["capabilities"])
+    #expect(try capabilities.text == #"["session.renew","session.end"]"#)
+    let renewed = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.request("session.renew", id: "2"))))
+    #expect(try renewed.object?["result"]?.text == #"{"status":"renewed"}"#)
+    let ended = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.request("session.end", id: "3"))))
+    #expect(try ended.object?["result"]?.text == #"{"status":"ended"}"#)
+    #expect(model.screen == .signIn)
   }
 }

@@ -12,7 +12,7 @@ struct RootView: View {
     case .signIn:
       LoginView(model: model.login) { Task { await model.signedIn() } }
     case .web:
-      WebShellView(webOrigin: webOrigin, openExternally: openExternally)
+      WebShellView(webOrigin: webOrigin, openExternally: openExternally, handlers: model.bridgeHandlers)
     case .failed:
       VStack(spacing: 16) {
         Text("연결하지 못했어요.")
