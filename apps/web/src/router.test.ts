@@ -3,6 +3,7 @@ import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { importOrReload } from '@/app/import-or-reload';
 import { IOS_NATIVE_EVENT } from '@/app/native-bridge/transport';
+import { announceCookiesChanged } from '@/app/session-cookies';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -94,6 +95,27 @@ it('라우터 문맥의 세션 잇기는 라우터가 연 연결로 session.rene
   expect(JSON.parse(postMessage.mock.calls[1]?.[0] ?? '')).toMatchObject({ method: 'session.renew' });
   reply(1, { status: 'renewed' });
   await expect(reconnecting).resolves.toBe('renewed');
+});
+
+it('쿠키가 바뀌면 앱에 cookies.changed를 알린다 (T457)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+  const { nativeConnection } = getRouter().options.context;
+  const { id } = JSON.parse(postMessage.mock.calls[0]?.[0] ?? '');
+  host.dispatchEvent(
+    new CustomEvent(IOS_NATIVE_EVENT, {
+      detail: JSON.stringify({ jsonrpc: '2.0', id, result: { protocol: 1, capabilities: [] } }),
+    }),
+  );
+  await nativeConnection;
+  announceCookiesChanged();
+  await vi.waitFor(() => expect(postMessage.mock.calls.map(([text]) => JSON.parse(text).method)).toContain('cookies.changed'));
+  const event = JSON.parse(postMessage.mock.calls.at(-1)?.[0] ?? '');
+  expect(event).toEqual({ jsonrpc: '2.0', method: 'cookies.changed', params: {} });
 });
 
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {

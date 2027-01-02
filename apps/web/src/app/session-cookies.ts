@@ -27,7 +27,23 @@ export function cookiesRenewedAt(): number {
   }
 }
 
+const cookieListeners = new Set<() => void>();
+
+export function onCookiesChanged(listener: () => void): () => void {
+  cookieListeners.add(listener);
+  return () => cookieListeners.delete(listener);
+}
+
+export function announceCookiesChanged(): void {
+  for (const listener of cookieListeners) {
+    try {
+      listener();
+    } catch {}
+  }
+}
+
 export function markCookiesRenewed(): void {
+  announceCookiesChanged();
   try {
     window.localStorage.setItem(RENEWED_AT_KEY, String(Date.now()));
   } catch {
