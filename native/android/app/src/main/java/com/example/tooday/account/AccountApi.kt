@@ -53,13 +53,13 @@ sealed class RefreshOutcome {
     object Unavailable : RefreshOutcome()
 }
 
-class AccountApi(bffOrigin: String, private val http: HttpClient) {
+class AccountApi(bffOrigin: String, private val http: HttpClient) : AccountService {
     private val base = bffOrigin.trimEnd('/')
 
-    fun login(email: String, password: String): AppTokens =
+    override fun login(email: String, password: String): AppTokens =
         tokensFrom(mutate("auth.login", JSONObject().put("email", email).put("password", password)))
 
-    fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome =
+    override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome =
         try {
             RefreshOutcome.Renewed(
                 tokensFrom(mutate("auth.refresh", JSONObject().put("refreshToken", refreshToken).put("refreshKey", refreshKey))),
@@ -74,14 +74,14 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) {
             RefreshOutcome.Unavailable
         }
 
-    fun issueWebTicket(accessToken: String): String {
+    override fun issueWebTicket(accessToken: String): String {
         val data = mutate("auth.issueWebTicket", null, accessToken)
         val ticket = data.text("ticket") ?: throw AccountApiException.Malformed
         if (!TICKET.matches(ticket)) throw AccountApiException.Malformed
         return ticket
     }
 
-    fun logout(accessToken: String, refreshToken: String) {
+    override fun logout(accessToken: String, refreshToken: String) {
         mutate("auth.logout", JSONObject().put("refreshToken", refreshToken), accessToken)
     }
 
