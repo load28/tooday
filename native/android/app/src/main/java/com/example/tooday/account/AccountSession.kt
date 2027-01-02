@@ -2,12 +2,12 @@ package com.example.tooday.account
 
 import java.security.SecureRandom
 import java.util.Base64
-import org.json.JSONException
-import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.random.Random
+import org.json.JSONException
+import org.json.JSONObject
 
 interface AccountService {
     fun login(email: String, password: String): AppTokens

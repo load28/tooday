@@ -207,6 +207,22 @@ class AppModelTest {
     }
 
     @Test
+    fun aLateSignedOutDoesNotRedrawAScreenThatAlreadyChanged() {
+        probe.signedIn = true
+        probe.renewal = SessionRenewal.SignedOut
+        val queued = mutableListOf<Runnable>()
+        val deferred = AppModel(probe, { queued += it }, now, now) { shown += it }
+        deferred.start()
+        queued.removeAt(0).run()
+        assertEquals(Screen.Web, deferred.screen)
+        deferred.endSession {}
+        val shownBefore = shown.size
+        queued.removeAt(0).run()
+        assertEquals(Screen.SignIn, deferred.screen)
+        assertEquals(shownBefore, shown.size)
+    }
+
+    @Test
     fun doesNotRenewBeforeTheWebIsShown() {
         model.cameToForeground()
         model.start()
