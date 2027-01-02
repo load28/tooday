@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import type { AppTab } from '@tooday/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNativeBridge } from '@/app/native-bridge/protocol';
 import { fakeTransport } from '@/app/native-bridge/transport.fixture';
 import {
+  browserDrawsNativeTabs,
   connectNativeTabs,
   DEFAULT_NATIVE_TAB_BAR_HEIGHT,
   resetNativeTabBarHeight,
@@ -13,6 +14,7 @@ import {
 
 afterEach(() => {
   resetNativeTabBarHeight();
+  vi.unstubAllGlobals();
 });
 
 function connected() {
@@ -71,5 +73,16 @@ describe('앱 탭바 (T475)', () => {
 
     expect(opened).toEqual([]);
     expect(result.current).toBe(DEFAULT_NATIVE_TAB_BAR_HEIGHT);
+  });
+});
+
+describe('브라우저에서 읽는 탭바 표시 (T475)', () => {
+  it.each([
+    ['지금 버전의 표시', 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 TooDayTabs/1', true],
+    ['표시 없음', 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15', false],
+    ['다른 버전', 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 TooDayTabs/2', false],
+  ])('%s면 %s', (_, userAgent, expected) => {
+    vi.stubGlobal('navigator', { userAgent });
+    expect(browserDrawsNativeTabs()).toBe(expected);
   });
 });

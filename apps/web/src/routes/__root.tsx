@@ -2,11 +2,11 @@ import { TanStackDevtools } from '@tanstack/react-devtools';
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from '@tanstack/react-router';
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools';
 import { createIsomorphicFn } from '@tanstack/react-start';
-import { drawsNativeTabs } from '@tooday/shared';
 import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css?url';
 import { type ReactNode, useEffect } from 'react';
 import { getCspNonce } from '@/app/csp-nonce';
 import globalCss from '@/app/global.css?url';
+import { browserDrawsNativeTabs, requestDrawsNativeTabs } from '@/app/native-tabs';
 import { RELOAD_ON_MISSING_ENTRY_SCRIPT } from '@/app/reload-on-missing-entry';
 import { RESTORED_DOCUMENT_SCRIPT } from '@/app/restored-document';
 import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
@@ -23,12 +23,7 @@ const resolveRequestLocale = createIsomorphicFn()
     return resolveLocale(getRequestHeader('Accept-Language'));
   });
 
-const resolveRequestNativeTabs = createIsomorphicFn()
-  .client((): boolean => drawsNativeTabs(navigator.userAgent))
-  .server(async (): Promise<boolean> => {
-    const { getRequestHeader } = await import('@tanstack/react-start/server');
-    return drawsNativeTabs(getRequestHeader('User-Agent') ?? '');
-  });
+const resolveRequestNativeTabs = createIsomorphicFn().client(browserDrawsNativeTabs).server(requestDrawsNativeTabs);
 
 export const Route = createRootRouteWithContext<RouterAppContext>()({
   loader: async () => {

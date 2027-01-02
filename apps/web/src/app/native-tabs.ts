@@ -1,4 +1,4 @@
-import type { AppTab } from '@tooday/shared';
+import { type AppTab, drawsNativeTabs } from '@tooday/shared';
 import { useSyncExternalStore } from 'react';
 import type { NativeBridge } from '@/app/native-bridge/protocol';
 
@@ -18,12 +18,21 @@ function subscribe(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
+export function browserDrawsNativeTabs(): boolean {
+  return drawsNativeTabs(navigator.userAgent);
+}
+
+export async function requestDrawsNativeTabs(): Promise<boolean> {
+  const { getRequestHeader } = await import('@tanstack/react-start/server');
+  return drawsNativeTabs(getRequestHeader('User-Agent') ?? '');
+}
+
+export function currentNativeTabBarHeight(): number {
+  return tabBarHeight;
+}
+
 export function useNativeTabBarHeight(): number {
-  return useSyncExternalStore(
-    subscribe,
-    () => tabBarHeight,
-    () => DEFAULT_NATIVE_TAB_BAR_HEIGHT,
-  );
+  return useSyncExternalStore(subscribe, currentNativeTabBarHeight, () => DEFAULT_NATIVE_TAB_BAR_HEIGHT);
 }
 
 export function resetNativeTabBarHeight() {

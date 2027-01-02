@@ -95,14 +95,18 @@ describe('앱이 탭바를 그릴 때의 빈칸 (T475)', () => {
 });
 
 describe('웹이 준비됐다는 알림 (T475)', () => {
-  it('앱과 이어졌으면 화면을 그린 뒤 initialized를 한 번 보낸다', async () => {
+  it('앱과 이어졌으면 화면을 그린 뒤 initialized를 한 번 보내고, 다시 그려도 더 보내지 않는다', async () => {
     const fake = fakeTransport();
     const bridge = createNativeBridge(fake.transport);
-    openToday('Mozilla/5.0 TooDayTabs/1', { kind: 'app', capabilities: new Set(), bridge });
+    const router = openToday('Mozilla/5.0 TooDayTabs/1', { kind: 'app', capabilities: new Set(), bridge });
+    const sent = () => fake.sent.map((text) => JSON.parse(text));
+    const initialized = [{ jsonrpc: '2.0', method: 'initialized', params: {} }];
 
     await screen.findByTestId('native-tab-bar-space');
-    await waitFor(() =>
-      expect(fake.sent.map((text) => JSON.parse(text))).toEqual([{ jsonrpc: '2.0', method: 'initialized', params: {} }]),
-    );
+    await waitFor(() => expect(sent()).toEqual(initialized));
+
+    await act(() => router.invalidate());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent()).toEqual(initialized);
   });
 });
