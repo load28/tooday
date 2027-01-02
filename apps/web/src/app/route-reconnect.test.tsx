@@ -59,6 +59,7 @@ function open(path: string, reconnect: () => Promise<SessionReconnect>) {
       loadSignedInCode: async () => {},
       endSession: () => auth.clear(),
       nativeConnection: Promise.resolve({ kind: 'browser' } as const),
+      openAccountScreen: async () => 'not-in-app' as const,
       reconnectSession,
     },
   });

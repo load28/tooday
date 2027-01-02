@@ -9,12 +9,13 @@ import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
 import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
 import { LogoutAllConfirmationSheet, LogoutConfirmationSheet } from '@/features/auth/logout-sheets';
 import { styles } from '@/features/auth/settings-screen.styles';
+import type { OpenAccountScreen } from '@/features/auth/settings-security-section';
 import { SecuritySection } from '@/features/auth/settings-security-section';
 import { useSettingsStore } from '@/features/auth/settings-store';
 import { useT } from '@/shared/i18n';
 import { AppBar, Button, Screen, Stack, Text } from '@/shared/ui';
 
-export function SettingsScreen() {
+export function SettingsScreen({ openAccountScreen }: { openAccountScreen: OpenAccountScreen }) {
   const router = useRouter();
   const auth = useAuthServerQueries();
   const t = useT();
@@ -45,7 +46,7 @@ export function SettingsScreen() {
             </Text>
             <Text variant="body">{sessions[0]?.user?.email}</Text>
           </Stack>
-          <SecuritySection />
+          <SecuritySection openAccountScreen={openAccountScreen} onNotice={setNotice} />
           {notice ? (
             <Text variant="bodySm" tone="secondary" role="status">
               {notice}

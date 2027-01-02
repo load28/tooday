@@ -4,6 +4,7 @@ import * as v from 'valibot';
 import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
+import { openAppAccount } from '@/app/native-bridge/account-open';
 import { type NativeConnection, startNativeConnection } from '@/app/native-bridge/connection';
 import { endAppSession } from '@/app/native-bridge/session-end';
 import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
@@ -16,6 +17,7 @@ import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/serv
 import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { taskHydrationSchema } from '@/entities/task/hydration';
 import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import type { OpenAccountScreen } from '@/features/auth/settings-security-section';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
 import { parseOutput } from '@/shared/parse-output';
@@ -149,6 +151,11 @@ export function getRouter() {
   async function endSession() {
     await auth.clear();
   }
+  const openAccountScreen: OpenAccountScreen = async (screen) => {
+    const answer = await openAppAccount(nativeConnection, screen);
+    if (answer === 'completed' && screen === 'delete-account') await endSession();
+    return answer;
+  };
   async function reconnectOrLeave() {
     const answer = await askAppToReconnect();
     if (answer === 'renewed' && (await auth.reloadUser().catch(() => null))) {
@@ -169,7 +176,16 @@ export function getRouter() {
 
   const router = createTanStackRouter({
     routeTree,
-    context: { taskCacheSession, auth, prefetchSignedInCode, loadSignedInCode, endSession, nativeConnection, reconnectSession },
+    context: {
+      taskCacheSession,
+      auth,
+      prefetchSignedInCode,
+      loadSignedInCode,
+      endSession,
+      nativeConnection,
+      reconnectSession,
+      openAccountScreen,
+    },
     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
     hydrate: async (state) => {
       const parsed = parseOutput('hydration', hydrationSchema, state);
