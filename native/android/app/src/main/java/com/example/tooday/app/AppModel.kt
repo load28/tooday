@@ -1,5 +1,6 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import com.example.tooday.bridge.BridgeError
 import com.example.tooday.bridge.BridgeHandler
@@ -17,6 +18,8 @@ interface AppAccount {
     fun openWebSession(ticket: String, done: (Boolean) -> Unit)
 
     fun signOut()
+
+    fun renewIfExpiring(): SessionRenewal?
 }
 
 enum class Renewal(val status: String) { Renewed("renewed"), SignedOut("signed-out") }
@@ -50,7 +53,20 @@ class AppModel(
             val signedIn = account.isSignedIn()
             main.execute {
                 starting = false
-                if (!closed && screen == Screen.Starting) move(if (signedIn) Screen.Web else Screen.SignIn)
+                if (!closed && screen == Screen.Starting) {
+                    move(if (signedIn) Screen.Web else Screen.SignIn)
+                    cameToForeground()
+                }
+            }
+        }
+    }
+
+    fun cameToForeground() {
+        if (closed || (screen != Screen.Web && screen != Screen.Failed)) return
+        worker.execute {
+            val renewal = account.renewIfExpiring()
+            main.execute {
+                if (renewal == SessionRenewal.SignedOut && (screen == Screen.Web || screen == Screen.Failed)) move(Screen.SignIn)
             }
         }
     }

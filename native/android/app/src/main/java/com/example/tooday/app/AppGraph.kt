@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.tooday.account.AccountApi
 import com.example.tooday.account.AccountSession
 import com.example.tooday.account.KeystoreCipher
+import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.TokenVault
 import com.example.tooday.account.UrlConnectionHttpClient
 import com.example.tooday.account.WebSessionOpener
@@ -26,6 +27,8 @@ class AppGraph private constructor(context: Context, bffOrigin: String) {
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) = opener.open(ticket, done)
 
         override fun signOut() = session.signOut()
+
+        override fun renewIfExpiring(): SessionRenewal? = session.renewIfExpiring(System.currentTimeMillis())
     }
 
     companion object {

@@ -1,5 +1,6 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import com.example.tooday.bridge.Dispatcher
 import java.util.concurrent.Executor
@@ -34,6 +35,14 @@ class AppModelBridgeTest {
 
         override fun signOut() {
             signOuts += 1
+        }
+
+        var renewal: SessionRenewal? = null
+        var renewals = 0
+
+        override fun renewIfExpiring(): SessionRenewal? {
+            renewals += 1
+            return renewal
         }
     }
 
@@ -150,6 +159,8 @@ class AppModelBridgeTest {
         val model = AppModel(account, { deferred += it }, now, now, { time }) {}
         model.start()
         deferred.removeAt(0).run()
+        deferred.removeAt(0).run()
+        assertEquals(1, account.renewals)
         val results = mutableListOf<Renewal?>()
         model.renewWebSession { results += it }
         model.endSession {}
