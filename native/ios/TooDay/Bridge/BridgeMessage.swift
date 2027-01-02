@@ -3,6 +3,7 @@ import Foundation
 struct BridgeRequest: Decodable {
   let jsonrpc: String
   let id: String?
+  let hasId: Bool
   let method: String
   let params: JSONValue
 
@@ -13,6 +14,7 @@ struct BridgeRequest: Decodable {
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     jsonrpc = try container.decode(String.self, forKey: .jsonrpc)
+    hasId = container.contains(.id)
     id = try container.decodeIfPresent(String.self, forKey: .id)
     method = try container.decode(String.self, forKey: .method)
     params = try container.decodeIfPresent(JSONValue.self, forKey: .params) ?? .null
