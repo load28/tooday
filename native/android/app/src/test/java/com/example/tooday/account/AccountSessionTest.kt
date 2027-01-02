@@ -83,6 +83,32 @@ class AccountSessionTest {
             onLogout()
             logouts += accessToken to refreshToken
         }
+
+        val changeAnswers = ArrayDeque<() -> AppTokens>()
+        val deleteAnswers = ArrayDeque<() -> Unit>()
+        val changes = CopyOnWriteArrayList<List<String>>()
+        val deletions = CopyOnWriteArrayList<Pair<String, String>>()
+        var changeGate: CountDownLatch? = null
+        var deleteGate: CountDownLatch? = null
+        val actionWaiting = AtomicInteger()
+
+        override fun changePassword(accessToken: String, current: String, new: String): AppTokens {
+            changes += listOf(accessToken, current, new)
+            changeGate?.let {
+                actionWaiting.incrementAndGet()
+                it.await(10, TimeUnit.SECONDS)
+            }
+            return (synchronized(changeAnswers) { changeAnswers.removeFirstOrNull() } ?: { throw AccountApiException.Unavailable })()
+        }
+
+        override fun deleteAccount(accessToken: String, password: String) {
+            deletions += accessToken to password
+            deleteGate?.let {
+                actionWaiting.incrementAndGet()
+                it.await(10, TimeUnit.SECONDS)
+            }
+            (synchronized(deleteAnswers) { deleteAnswers.removeFirstOrNull() } ?: { throw AccountApiException.Unavailable })()
+        }
     }
 
     private val directory: File = Files.createTempDirectory("session").toFile()
@@ -484,4 +510,191 @@ class AccountSessionTest {
         assertTrue(Regex("^[0-9a-f]{64}$").matches(key))
         assertFalse(key == AccountSession.randomRefreshKey())
     }
+
+    private val changed = AppTokens("a3", "r3")
+    private val unauthorized: () -> Nothing = { throw AccountApiException.Rejected(401, "UNAUTHORIZED") }
+
+    @Test
+    fun changingThePasswordKeepsTheNewTokensAndDropsAnOldKey() {
+        vault.save(old)
+        vault.savePendingRefreshKey("stale")
+        api.changeAnswers += { changed }
+        session().changePassword("old-pass", "new-pass-1")
+        assertEquals(listOf(listOf("a1", "old-pass", "new-pass-1")), api.changes.toList())
+        assertEquals(changed, vault.tokens())
+        assertNull(vault.pendingRefreshKey())
+    }
+
+    @Test
+    fun aRejectedChangeKeepsTheTokens() {
+        vault.save(old)
+        api.changeAnswers += { throw AccountApiException.Rejected(403, "INVALID_PASSWORD") }
+        val error = assertThrows(AccountApiException.Rejected::class.java) { session().changePassword("wrong", "new-pass-1") }
+        assertEquals(AccountApiException.Rejected(403, "INVALID_PASSWORD"), error)
+        assertEquals(old, vault.tokens())
+    }
+
+    @Test
+    fun anExpiredAccessTokenIsRenewedAndTheChangeIsSentOnceMore() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.changeAnswers += unauthorized
+        api.changeAnswers += { changed }
+        session().changePassword("old-pass", "new-pass-1")
+        assertEquals(listOf("a1", "a2"), api.changes.map { it[0] })
+        assertEquals(changed, vault.tokens())
+    }
+
+    @Test
+    fun aRenewalThatSignsOutEndsTheChange() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.SignedOut
+        api.changeAnswers += unauthorized
+        assertThrows(AccountSignedOutException::class.java) { session().changePassword("old-pass", "new-pass-1") }
+        assertNull(vault.tokens())
+        assertEquals(1, api.changes.size)
+    }
+
+    @Test
+    fun aRenewalThatSignsOutEndsTheDeletion() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.SignedOut
+        api.deleteAnswers += unauthorized
+        assertThrows(AccountSignedOutException::class.java) { session().deleteAccount("pass") }
+        assertNull(vault.tokens())
+        assertEquals(1, api.deletions.size)
+    }
+
+    @Test
+    fun aRenewalThatCannotReachTheServerIsUnavailable() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.Unavailable
+        api.deleteAnswers += unauthorized
+        assertThrows(AccountApiException.Unavailable::class.java) { session().deleteAccount("pass") }
+        assertEquals(old, vault.tokens())
+    }
+
+    @Test
+    fun aSecond401AfterTheRenewalIsUnavailable() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.changeAnswers += unauthorized
+        api.changeAnswers += unauthorized
+        assertThrows(AccountApiException.Unavailable::class.java) { session().changePassword("old-pass", "new-pass-1") }
+        assertEquals(listOf("a1", "a2"), api.changes.map { it[0] })
+        assertEquals(new, vault.tokens())
+    }
+
+    @Test
+    fun aSignInDuringTheRenewalStopsTheRetry() {
+        vault.save(old)
+        api.refreshGate = CountDownLatch(1)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.changeAnswers += unauthorized
+        api.changeAnswers += { changed }
+        api.loginResult = { AppTokens("b1", "s1") }
+        val session = session()
+        var failure: Throwable? = null
+        val changing = thread { failure = runCatching { session.changePassword("old-pass", "new-pass-1") }.exceptionOrNull() }
+        waitFor { api.waiting.get() == 1 }
+        session.signIn("other@example.com", "p")
+        api.refreshGate?.countDown()
+        changing.join(10_000)
+        assertTrue(failure is AccountSignedOutException)
+        assertEquals(listOf("a1"), api.changes.map { it[0] })
+        assertEquals(AppTokens("b1", "s1"), vault.tokens())
+    }
+
+    @Test
+    fun aSignOutDuringTheChangeDropsAndRevokesTheNewTokens() {
+        vault.save(old)
+        api.changeGate = CountDownLatch(1)
+        api.changeAnswers += { changed }
+        val session = session()
+        var failure: Throwable? = null
+        val changing = thread { failure = runCatching { session.changePassword("old-pass", "new-pass-1") }.exceptionOrNull() }
+        waitFor { api.actionWaiting.get() == 1 }
+        session.signOut()
+        api.changeGate?.countDown()
+        changing.join(10_000)
+        assertTrue(failure is AccountSignedOutException)
+        assertNull(vault.tokens())
+        assertEquals(listOf("a1" to "r1", "a3" to "r3"), api.logouts.toList())
+    }
+
+    @Test
+    fun aRenewalThatEndsAfterTheChangeCannotUndoIt() {
+        vault.save(old)
+        api.refreshGate = CountDownLatch(1)
+        api.refreshAnswers += RefreshOutcome.SignedOut
+        api.changeAnswers += { changed }
+        val session = session()
+        var result: SessionRenewal? = null
+        val renewing = thread { result = session.renew() }
+        waitFor { api.waiting.get() == 1 }
+        session.changePassword("old-pass", "new-pass-1")
+        api.refreshGate?.countDown()
+        renewing.join(10_000)
+        assertEquals(SessionRenewal.Renewed, result)
+        assertEquals(changed, vault.tokens())
+    }
+
+    @Test
+    fun deletingTheAccountForgetsTheTokensWithoutALogout() {
+        vault.save(old)
+        vault.savePendingRefreshKey("stale")
+        api.deleteAnswers += {}
+        val session = session()
+        session.deleteAccount("pass")
+        assertEquals(listOf("a1" to "pass"), api.deletions.toList())
+        assertNull(vault.tokens())
+        assertNull(vault.pendingRefreshKey())
+        assertTrue(api.logouts.isEmpty())
+        assertFalse(session.isSignedIn)
+    }
+
+    @Test
+    fun aRenewalThatEndsAfterTheDeletionCannotBringTheTokensBack() {
+        vault.save(old)
+        api.refreshGate = CountDownLatch(1)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.deleteAnswers += {}
+        val session = session()
+        val renewing = thread { session.renew() }
+        waitFor { api.waiting.get() == 1 }
+        session.deleteAccount("pass")
+        api.refreshGate?.countDown()
+        renewing.join(10_000)
+        assertNull(vault.tokens())
+    }
+
+    @Test
+    fun aSignInDuringTheDeletionKeepsTheNewAccount() {
+        vault.save(old)
+        api.deleteGate = CountDownLatch(1)
+        api.deleteAnswers += {}
+        api.loginResult = { AppTokens("b1", "s1") }
+        val session = session()
+        val deleting = thread { session.deleteAccount("pass") }
+        waitFor { api.actionWaiting.get() == 1 }
+        session.signIn("other@example.com", "p")
+        api.deleteGate?.countDown()
+        deleting.join(10_000)
+        assertEquals(AppTokens("b1", "s1"), vault.tokens())
+    }
+
+    @Test
+    fun aRejectedDeletionKeepsTheTokens() {
+        vault.save(old)
+        api.deleteAnswers += { throw AccountApiException.Rejected(429, "RATE_LIMITED") }
+        assertThrows(AccountApiException.Rejected::class.java) { session().deleteAccount("pass") }
+        assertEquals(old, vault.tokens())
+    }
+
+    @Test
+    fun anActionWithoutTokensIsSignedOut() {
+        assertThrows(AccountSignedOutException::class.java) { session().deleteAccount("pass") }
+        assertTrue(api.deletions.isEmpty())
+    }
+
 }
