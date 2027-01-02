@@ -145,14 +145,14 @@ iOS는 `native/ios/TooDay/Bridge/`에 있다([T424](tasks/T424-ios-web-shell-bri
 Android:
 
 ```kotlin
-WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, message, _, isMainFrame, reply ->
+WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin.bridgeRule)) { _, message, _, isMainFrame, reply ->
   if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
   val text = message.data ?: return@addWebMessageListener
-  dispatcher.receive(text) { answer -> reply.postMessage(answer) }
+  dispatcher.receive(text) { answer -> main.post { reply.postMessage(answer) } }
 }
 ```
 
-Android 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
+Android는 `native/android/app/src/main/java/com/example/tooday/bridge/Dispatcher.kt`와 `webshell/WebShell.kt`에 있다([T453](tasks/T453-android-bridge.md)). 규칙은 iOS `Dispatcher`와 같다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 처리기가 다른 스레드로 넘기고 나중에 답한다. `reply.postMessage`는 메인 스레드에서만 부를 수 있어 답은 메인 스레드로 옮겨 보낸다. 한 요청에 답은 한 번뿐이고, 여러 스레드가 함께 답해도 지킨다.
 
 iOS의 `messageHandlers`와 `callAsyncJavaScript`는 웹과 같은 CSP 아래에서 시뮬레이터로 돌려 보았다. 넘긴 문자열은 그대로 도착했다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 Android의 리스너와 `reply`는 웹과 같은 CSP 아래에서 에뮬레이터로 돌려 보았다. 앞 문서의 `reply`로 보낸 것은 오류 없이 버려졌다([T420](tasks/T420-android-stage-zero-measurements.md)).

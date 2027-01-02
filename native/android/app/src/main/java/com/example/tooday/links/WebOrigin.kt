@@ -7,6 +7,9 @@ import java.util.Locale
 data class WebOrigin(val scheme: String, val host: String, val port: Int) {
     val url: String get() = "$scheme://$host:$port/"
 
+    val bridgeRule: String
+        get() = if (defaultPorts[scheme] == port) "$scheme://$host" else "$scheme://$host:$port"
+
     companion object {
         private val defaultPorts = mapOf("https" to 443, "http" to 80)
 

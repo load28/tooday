@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }
         val content = when (gate) {
-            ShellGate.Open -> WebShell(this, configuredWebOrigin(), ::openExternally).also { it.start() }.webView
+            ShellGate.Open -> WebShell(this, configuredWebOrigin(), openExternally = ::openExternally).also { it.start() }.webView
             is ShellGate.UpdateWebView -> updateWebViewScreen(gate.webViewPackageName)
         }
         setContentView(safeAreaContainer(content))
