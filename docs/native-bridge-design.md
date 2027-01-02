@@ -314,7 +314,7 @@ GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 
 ### 앱이 토큰을 지키는 법
 
 - iOS는 Keychain의 [`AfterFirstUnlockThisDeviceOnly`](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)에 둔다. 백그라운드에서 읽을 수 있고 다른 기기로 옮겨 가지 않는다. 만들었다([T436](tasks/T436-ios-token-vault.md)).
-- Android는 [Keystore](https://developer.android.com/privacy-and-security/keystore)의 키로 암호화해 앱 저장소에 두고 백업에서 뺀다. `EncryptedSharedPreferences`는 쓰지 않는다. [사용 중단됐다](https://developer.android.com/reference/androidx/security/crypto/EncryptedSharedPreferences).
+- Android는 [Keystore](https://developer.android.com/privacy-and-security/keystore)의 키로 암호화해 앱 저장소에 두고 백업에서 뺀다. `EncryptedSharedPreferences`는 쓰지 않는다. [사용 중단됐다](https://developer.android.com/reference/androidx/security/crypto/EncryptedSharedPreferences). 만들었다([T446](tasks/T446-android-token-vault.md)).
 - 갱신은 한 번에 하나만 보낸다. 갱신 키를 먼저 적고 보내는 [인증 문서의 규칙](authentication-architecture.md#갱신-키--답을-잃은-갱신의-재시도-t267)을 따른다.
 - 앞으로 나올 때마다 액세스 토큰이 끝났으면 갱신한다. 하지 않으면 웹만 쓰는 동안 앱 세션이 14일 뒤에 끝난다.
 - iOS에서 앱을 지웠다 다시 깔아도 Keychain이 남을 수 있다(시뮬레이터에서는 남았다, [T415](tasks/T415-ios-stage-zero-measurements.md)). `UserDefaults`는 비워지므로 거기에 표시가 없으면 처음 켠 것으로 보고 Keychain을 비운다.
