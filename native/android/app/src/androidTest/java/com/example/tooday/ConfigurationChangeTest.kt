@@ -20,10 +20,12 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class ConfigurationChangeTest {
     private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var server: WebOriginServer
 
     @Before
     fun setUp() {
         signInForTest()
+        server = WebOriginServer()
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -32,6 +34,7 @@ class ConfigurationChangeTest {
         shell("cmd uimode night no")
         withActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         scenario.close()
+        server.close()
         signOutForTest()
     }
 

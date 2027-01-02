@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -22,11 +25,14 @@ class WebShell(
     private val webOrigin: WebOrigin,
     handlers: List<BridgeHandler> = emptyList(),
     events: Map<String, (Any?) -> Unit> = emptyMap(),
+    private val onRenderGone: () -> Unit = {},
+    private val onLoadFailed: () -> Unit = {},
     private val openExternally: (Uri) -> Unit,
 ) {
     private val policy = LinkPolicy(webOrigin)
     private val dispatcher = Dispatcher(handlers, events)
     private val main = Handler(Looper.getMainLooper())
+    private var destroyed = false
 
     init {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -44,7 +50,11 @@ class WebShell(
             if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
             val text = message.data ?: return@addWebMessageListener
             dispatcher.receive(text) { answer ->
-                if (Looper.myLooper() == Looper.getMainLooper()) reply.postMessage(answer) else main.post { reply.postMessage(answer) }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (!destroyed) reply.postMessage(answer)
+                } else {
+                    main.post { if (!destroyed) reply.postMessage(answer) }
+                }
             }
         }
     }
@@ -58,6 +68,13 @@ class WebShell(
         webView.loadUrl(webOrigin.url)
     }
 
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
+
     private inner class Navigator : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             when (policy.decide(request.url.webOrigin(), request.isForMainFrame)) {
@@ -68,6 +85,18 @@ class WebShell(
                 }
                 LinkDecision.BLOCK -> true
             }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && !destroyed) onLoadFailed()
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (!destroyed) {
+                destroy()
+                onRenderGone()
+            }
+            return true
+        }
     }
 }
 

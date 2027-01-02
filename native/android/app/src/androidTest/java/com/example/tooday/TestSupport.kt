@@ -10,9 +10,15 @@ import com.example.tooday.account.AppTokens
 import com.example.tooday.account.KeystoreCipher
 import com.example.tooday.account.TokenVault
 import com.example.tooday.app.AppGraph
+import java.net.BindException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 fun <T> onMain(block: () -> T): T {
     val result = AtomicReference<T>()
@@ -73,4 +79,40 @@ fun signInForTest() {
 
 fun signOutForTest() {
     testVault().clear()
+}
+
+class WebOriginServer(private val body: String = "") : AutoCloseable {
+    private val socket = ServerSocket().apply {
+        reuseAddress = true
+        val port = URI(BuildConfig.WEB_ORIGIN).port
+        try {
+            bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
+        } catch (error: BindException) {
+            close()
+            throw IllegalStateException("localhost:$port is taken. Run `adb reverse --remove tcp:$port` before the tests.", error)
+        }
+    }
+
+    init {
+        thread(isDaemon = true) {
+            while (!socket.isClosed) {
+                val client = runCatching { socket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    client.use {
+                        val reader = it.getInputStream().bufferedReader()
+                        generateSequence { reader.readLine() }.takeWhile { line -> line.isNotEmpty() }.toList()
+                        val page = "<!doctype html><meta name=viewport content=\"width=device-width\">$body"
+                        it.getOutputStream().write(
+                            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${page.toByteArray().size}\r\n" +
+                                "Cache-Control: no-store\r\nConnection: close\r\n\r\n$page").toByteArray(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        socket.close()
+    }
 }
