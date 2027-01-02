@@ -30,7 +30,7 @@ class LoginView(
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
     }
-    private val message = TextView(context)
+    private val message = TextView(context).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val submit = Button(context).apply {
         setText(R.string.login_submit)
         setOnClickListener { submit() }
@@ -49,12 +49,13 @@ class LoginView(
     }
 
     private fun submit() {
-        val typedEmail = email.text.toString().trim()
         val typedPassword = password.text.toString()
-        LoginForm.problem(typedEmail, typedPassword)?.let {
+        val checked = LoginForm.check(email.text.toString(), typedPassword)
+        checked.problem?.let {
             show(it)
             return
         }
+        val typedEmail = checked.email
         submit.isEnabled = false
         worker.execute {
             val failure = runCatching { signIn(typedEmail, typedPassword) }.exceptionOrNull()

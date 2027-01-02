@@ -13,6 +13,13 @@ class LoginFormTest {
     }
 
     @Test
+    fun trimsTheEmailBeforeCheckingAndSending() {
+        assertEquals(LoginForm.Checked("", LoginMessage.EmailRequired), LoginForm.check("  \n ", "p"))
+        assertEquals(LoginForm.Checked("one@example.com", null), LoginForm.check("  one@example.com \n", "p"))
+        assertEquals(LoginMessage.PasswordRequired, LoginForm.check(" one@example.com ", "").problem)
+    }
+
+    @Test
     fun stopsInputTheServerWouldRefuse() {
         assertEquals(LoginMessage.EmailTooLong, LoginForm.problem("a".repeat(243) + "@example.com", "p"))
         assertEquals(LoginMessage.PasswordTooLong, LoginForm.problem("one@example.com", "p".repeat(1025)))

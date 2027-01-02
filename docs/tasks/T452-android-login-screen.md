@@ -11,15 +11,15 @@ iOS의 T444와 같은 자리다. 설계(`docs/native-bridge-design.md` "네이�
 ## 작업 내용
 
 - `account/LoginForm.kt`: 입력 검사와 실패 문구 고르기. 규칙은 iOS `LoginModel`(T444)과 웹(`login-screen.tsx`, `auth-form-error.ts`)과 같다.
-  - 이메일(앞뒤 공백을 지운 뒤), 비밀번호 순으로 비었는지와 길이(이메일 254자, 비밀번호 1024자)를 본다. Kotlin 문자열 길이는 웹처럼 UTF-16 단위다.
+  - 이메일 앞뒤 공백을 지우는 것도 `LoginForm.check`가 한다(화면은 그 값을 보낸다). 이메일, 비밀번호 순으로 비었는지와 길이(이메일 254자, 비밀번호 1024자)를 본다. Kotlin 문자열 길이는 웹처럼 UTF-16 단위다.
   - `INVALID_CREDENTIALS`나 401 → 올바르지 않음, 429나 `RATE_LIMITED` → 한도, 503이나 `SERVER_BUSY` → 바쁨, 그 밖(네트워크 포함) → 문제가 발생했습니다.
-- `account/LoginView.kt`: 이메일·비밀번호 칸과 로그인 버튼. 제출 중에는 버튼을 막고, 로그인은 작업 스레드에서 하며, 결과는 주 스레드에서 보인다. 성공하면 비밀번호 칸을 비운다. 자동 채우기 힌트를 단다.
+- `account/LoginView.kt`: 이메일·비밀번호 칸과 로그인 버튼. 제출 중에는 버튼을 막고, 로그인은 작업 스레드에서 하며, 결과는 주 스레드에서 보인다. 성공하면 비밀번호 칸을 비운다. 자동 채우기 힌트를 단다. 문구 칸은 바뀌면 TalkBack이 읽도록 `accessibilityLiveRegion`을 단다.
 - 문구는 `strings.xml`에 둔다(웹과 같은 글자).
 - 앱을 켤 때 로그인 화면과 웹을 고르는 흐름은 다음 PR이다.
 
 ## 완료 기준
 
-- [x] `LoginFormTest` 4건(JVM): 이메일 먼저, 길이 초과와 한계값, UTF-16 이모지, 실패 문구 열하나
+- [x] `LoginFormTest` 5건(JVM): 이메일 공백 지우기(공백만이면 비었음, 지운 값을 보냄), 이메일 먼저, 길이 초과와 한계값, UTF-16 이모지, 실패 문구 열하나
 - [x] `lintDebug` 통과
 - [ ] 에뮬레이터 확인 보류: 화면이 그려지고 제출·실패 문구가 보이는지는 `.claude/pending-simulator-checks.md`에 적었다
 
@@ -30,3 +30,4 @@ iOS의 T444와 같은 자리다. 설계(`docs/native-bridge-design.md` "네이�
 ## 작업 로그
 
 - 2027-01-02: 로그인 폼과 화면을 만들었다. JVM 4건, lint 통과.
+- 2027-01-02: 리뷰 반영. 공백 지우기를 `LoginForm.check`로 옮겨 JVM으로 시험한다(S1). 문구 칸을 TalkBack이 읽게 했다.

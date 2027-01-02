@@ -15,6 +15,13 @@ object LoginForm {
     const val MAX_EMAIL_LENGTH = 254
     const val MAX_PASSWORD_LENGTH = 1024
 
+    data class Checked(val email: String, val problem: LoginMessage?)
+
+    fun check(typedEmail: String, password: String): Checked {
+        val email = typedEmail.trim()
+        return Checked(email, problem(email, password))
+    }
+
     fun problem(email: String, password: String): LoginMessage? =
         when {
             email.isEmpty() -> LoginMessage.EmailRequired
