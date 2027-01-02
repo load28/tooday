@@ -113,7 +113,7 @@ final class AppModel: ObservableObject {
   }
 
   func start(protectedDataAvailable: Bool) async {
-    guard screen == .starting, protectedDataAvailable, !starting else { return }
+    guard !blocked, screen == .starting, protectedDataAvailable, !starting else { return }
     starting = true
     defer { starting = false }
     do {
@@ -144,6 +144,7 @@ final class AppModel: ObservableObject {
   }
 
   private func openWeb() async {
+    guard !blocked else { return }
     screen = .openingWeb
     switch await account.webTicket() {
     case .signedOut:

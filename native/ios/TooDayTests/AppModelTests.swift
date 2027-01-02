@@ -24,6 +24,8 @@ struct AppModelTests {
     var renewal: SessionRenewal?
     var renewals = 0
     var tooOld = false
+    var holdSignedIn = false
+    var signedInGate: CheckedContinuation<Void, Never>?
     var holdOpen = false
     var screens: [AppModel.Screen] = []
   }
@@ -39,7 +41,10 @@ struct AppModelTests {
           probe.forgot += 1
           if probe.forgetFails { throw KeychainError(status: -34018) }
         },
-        isSignedIn: { probe.signedIn },
+        isSignedIn: {
+          if probe.holdSignedIn { await withCheckedContinuation { probe.signedInGate = $0 } }
+          return probe.signedIn
+        },
         signIn: { _, _ in probe.signedIn = true },
         signUp: { _ in probe.signedIn = true },
         webTicket: {
@@ -387,14 +392,48 @@ struct AppModelVersionTests {
     #expect(model.screen == .updateRequired)
   }
 
-  @Test func staysBlockedWhenTheStartFinishesLater() async {
+  @Test(arguments: [false, true])
+  func staysBlockedWhenTheStartFinishesAfterTheCheck(signedIn: Bool) async throws {
+    probe.signedIn = signedIn
+    probe.holdSignedIn = true
+    probe.tooOld = true
+    let model = AppModelTests(probe: probe).model()
+    async let starting: Void = model.start(protectedDataAvailable: true)
+    try await waitUntil { probe.signedInGate != nil }
+    await model.checkVersion()
+    probe.signedInGate?.resume()
+    await starting
+    #expect(model.screen == .updateRequired)
+  }
+
+  @Test func staysBlockedWhenAFailureWouldShowAfterTheCheck() async {
+    probe.ticket = .unavailable
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    probe.tooOld = true
+    await model.checkVersion()
+    await model.retry()
+    model.showSignUp()
+    #expect(model.screen == .updateRequired)
+  }
+
+  @Test func asksForNoTicketOnceBlocked() async {
     probe.tooOld = true
     let model = AppModelTests(probe: probe).model()
     await model.checkVersion()
-    await model.start(protectedDataAvailable: true)
-    #expect(model.screen == .updateRequired)
-    model.showSignUp()
     await model.signedIn()
+    #expect(probe.opens.isEmpty)
+    #expect(probe.screens.isEmpty)
+    #expect(model.screen == .updateRequired)
+  }
+
+  @Test func theScreenCannotLeaveTheUpdateEvenFromAnUnguardedPath() async throws {
+    probe.signedIn = true
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    probe.tooOld = true
+    await model.checkVersion()
+    await model.endSession()
     #expect(model.screen == .updateRequired)
   }
 
@@ -414,6 +453,8 @@ struct AppVersionTests {
     ("9.0.0", "10.0.0", true),
     ("10.0.0", "9.99.99", false),
     ("1.2.3", "1.10.0", true),
+    ("1.0.0", "10000.0.0", true),
+    ("99999.0.0", "10000.0.0", false),
   ])
   func comparesEachPartAsANumber(running: String, minimum: String, tooOld: Bool) {
     #expect(AppVersion.isTooOld(running: running, minimum: minimum) == tooOld)
