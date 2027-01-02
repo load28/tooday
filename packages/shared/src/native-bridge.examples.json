@@ -17,6 +17,15 @@
             "protocol": 1,
             "capabilities": ["session.renew", "session.end", "account.open"]
           }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a01",
+          "result": {
+            "protocol": 1,
+            "capabilities": ["session.renew", "session.end", "account.open"],
+            "tabBarHeight": 49
+          }
         }
       ]
     },

@@ -4,10 +4,29 @@ export const NATIVE_PROTOCOL = 1;
 
 const emptyParams = v.record(v.string(), v.never());
 
+export const APP_TABS = ['today', 'projects', 'insights'] as const;
+export type AppTab = (typeof APP_TABS)[number];
+
+export const NATIVE_TABS_VERSION = 1;
+export const NATIVE_TABS_MARK = `TooDayTabs/${NATIVE_TABS_VERSION}`;
+
+const NATIVE_TABS_MARK_PATTERN = /(?:^|\s)TooDayTabs\/(\d+)$/;
+
+export function drawsNativeTabs(userAgent: string): boolean {
+  return NATIVE_TABS_MARK_PATTERN.exec(userAgent)?.[1] === String(NATIVE_TABS_VERSION);
+}
+
+const tabSchema = v.picklist(APP_TABS);
+const tabBarHeightSchema = v.pipe(v.number(), v.finite(), v.minValue(0));
+
 export const nativeMethods = {
   initialize: {
     params: v.object({ protocol: v.number() }),
-    result: v.object({ protocol: v.number(), capabilities: v.array(v.string()) }),
+    result: v.object({
+      protocol: v.number(),
+      capabilities: v.array(v.string()),
+      tabBarHeight: v.optional(tabBarHeightSchema),
+    }),
   },
   'session.renew': {
     params: emptyParams,
@@ -23,20 +42,6 @@ export const nativeMethods = {
   },
 } as const satisfies Record<string, { params: v.GenericSchema; result: v.GenericSchema }>;
 
-export const APP_TABS = ['today', 'projects', 'insights'] as const;
-export type AppTab = (typeof APP_TABS)[number];
-
-export const NATIVE_TABS_VERSION = 1;
-export const NATIVE_TABS_MARK = `TooDayTabs/${NATIVE_TABS_VERSION}`;
-
-const NATIVE_TABS_MARK_PATTERN = /(?:^|\s)TooDayTabs\/(\d+)$/;
-
-export function drawsNativeTabs(userAgent: string): boolean {
-  return NATIVE_TABS_MARK_PATTERN.exec(userAgent)?.[1] === String(NATIVE_TABS_VERSION);
-}
-
-const tabSchema = v.picklist(APP_TABS);
-
 export const webToNativeEvents = {
   initialized: emptyParams,
   'cookies.changed': emptyParams,
@@ -46,7 +51,7 @@ export const webToNativeEvents = {
 export const nativeToWebEvents = {
   'tab.selected': v.object({ tab: tabSchema }),
   'back.pressed': emptyParams,
-  'layout.changed': v.object({ tabBarHeight: v.pipe(v.number(), v.finite(), v.minValue(0)) }),
+  'layout.changed': v.object({ tabBarHeight: tabBarHeightSchema }),
 } as const satisfies Record<string, v.GenericSchema>;
 
 export const NATIVE_ERROR_CODES = {

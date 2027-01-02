@@ -20,6 +20,6 @@ export async function startNativeConnection(transport: NativeTransport | null): 
     bridge.close();
     return { kind: 'unknown' };
   }
-  onCookiesChanged(() => bridge.notify('cookies.changed'));
+  onCookiesChanged(() => bridge.notify('cookies.changed', {}));
   return { kind: 'app', capabilities: new Set(answer.capabilities.filter(isCapability)), bridge };
 }

@@ -153,6 +153,31 @@ describe('탭바와 뒤로 가기의 이벤트 (T474)', () => {
     expect(v.is(nativeToWebEvents[name], params)).toBe(false);
   });
 
+  it.each([
+    ['모르는 탭', { tab: 'settings', sheetOpen: false, canGoBack: false }],
+    ['tab이 없음', { sheetOpen: false, canGoBack: false }],
+    ['tab이 undefined', { tab: undefined, sheetOpen: false, canGoBack: false }],
+    ['sheetOpen이 없음', { tab: null, canGoBack: false }],
+    ['sheetOpen이 글자', { tab: null, sheetOpen: 'false', canGoBack: false }],
+    ['canGoBack이 없음', { tab: null, sheetOpen: false }],
+    ['canGoBack이 숫자', { tab: null, sheetOpen: false, canGoBack: 0 }],
+  ])('받지 않을 chrome.changed를 거절한다: %s', (_, params) => {
+    expect(v.is(webToNativeEvents['chrome.changed'], params)).toBe(false);
+  });
+
+  it('tab.selected의 탭은 null일 수 없다', () => {
+    expect(v.is(nativeToWebEvents['tab.selected'], { tab: null })).toBe(false);
+  });
+
+  it('initialize의 답은 탭바 높이를 실을 수 있고, 싣지 않아도 된다', () => {
+    const { result } = nativeMethods.initialize;
+    expect(v.is(result, { protocol: 1, capabilities: [], tabBarHeight: 49 })).toBe(true);
+    expect(v.is(result, { protocol: 1, capabilities: [] })).toBe(true);
+    for (const tabBarHeight of [-1, Number.NaN, Number.POSITIVE_INFINITY, '49', null]) {
+      expect(v.is(result, { protocol: 1, capabilities: [], tabBarHeight })).toBe(false);
+    }
+  });
+
   it('id가 든 메시지는 앱이 보낸 이벤트가 아니다', () => {
     expect(v.is(nativeToWebEventSchema, { jsonrpc: '2.0', id: '1', method: 'back.pressed', params: {} })).toBe(false);
   });
@@ -174,6 +199,7 @@ describe('앱이 탭바를 그리는 표시 (T474)', () => {
   it.each([
     ['표시가 없다', 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15'],
     ['버전이 다르다', 'Mozilla/5.0 TooDayTabs/2'],
+    ['버전이 지금 버전으로 시작한다', 'Mozilla/5.0 TooDayTabs/10'],
     ['버전 앞에 0이 있다', 'Mozilla/5.0 TooDayTabs/01'],
     ['표시가 끝이 아니다', 'Mozilla/5.0 TooDayTabs/1 Safari/605.1.15'],
     ['끝에 공백이 있다', 'Mozilla/5.0 TooDayTabs/1 '],

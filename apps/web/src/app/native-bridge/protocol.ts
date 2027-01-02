@@ -5,6 +5,7 @@ import {
   nativeAnswerSchema,
   nativeMethods,
   type WebToNativeEvent,
+  type WebToNativeParams,
 } from '@tooday/shared';
 import * as v from 'valibot';
 import type { NativeTransport } from '@/app/native-bridge/transport';
@@ -49,7 +50,7 @@ export class NativeClosedError extends Error {
 
 export interface NativeBridge {
   call<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>>;
-  notify(event: WebToNativeEvent): void;
+  notify<E extends WebToNativeEvent>(event: E, params: WebToNativeParams<E>): void;
   close(): void;
 }
 
@@ -114,7 +115,7 @@ export function createNativeBridge(transport: NativeTransport): NativeBridge {
 
   return {
     call,
-    notify: (event) => transport.send(JSON.stringify({ jsonrpc: '2.0', method: event, params: {} })),
+    notify: (event, params) => transport.send(JSON.stringify({ jsonrpc: '2.0', method: event, params })),
     close: () => {
       if (closed) return;
       closed = true;
