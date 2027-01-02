@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import {
+  APP_TABS,
+  drawsNativeTabs,
   NATIVE_ERROR_CODES,
   NATIVE_PROTOCOL,
+  NATIVE_TABS_MARK,
   type NativeMethod,
   type NativeParams,
+  type NativeToWebEvent,
+  type NativeToWebParams,
   nativeAnswerSchema,
   nativeMethods,
   nativeRequestSchema,
+  nativeToWebEventSchema,
+  nativeToWebEvents,
   type WebToNativeEvent,
   webToNativeEventSchema,
   webToNativeEvents,
@@ -23,6 +30,11 @@ const requests = examples.requests.map(({ message, answers }) => ({
   answers,
 }));
 const events = examples.webToNativeEvents.map((message) => ({ message, name: v.parse(eventNameSchema, message.method) }));
+const nativeEventNameSchema = v.picklist(Object.keys(nativeToWebEvents) as NativeToWebEvent[]);
+const nativeEvents = examples.nativeToWebEvents.map((message) => ({
+  message,
+  name: v.parse(nativeEventNameSchema, message.method),
+}));
 const errorAnswerSchema = nativeAnswerSchema.options[1];
 
 function expectExact(schema: v.GenericSchema, value: unknown) {
@@ -102,6 +114,73 @@ describe('네이티브 브리지의 예시 (T417)', () => {
         expect(new Set(['initialize', ...capabilities])).toEqual(new Set(Object.keys(nativeMethods)));
       }
     }
+  });
+});
+
+describe('탭바와 뒤로 가기의 이벤트 (T474)', () => {
+  it.each(nativeEvents)('앱이 웹에 보내는 이벤트가 계약으로 남김없이 풀린다: $name', ({ message, name }) => {
+    expectExact(nativeToWebEventSchema, message);
+    expectExact(nativeToWebEvents[name], message.params);
+  });
+
+  it('앱이 웹에 보내는 이벤트가 빠짐없이 나온다', () => {
+    expect(new Set(nativeEvents.map(({ name }) => name as string))).toEqual(new Set(Object.keys(nativeToWebEvents)));
+  });
+
+  it('모든 탭이 chrome.changed와 tab.selected 예시에 나오고, 탭이 없는 화면도 나온다', () => {
+    const tabsOf = (list: { method: string; params: unknown }[], method: string) =>
+      new Set(list.filter((message) => message.method === method).map(({ params }) => (params as { tab: unknown }).tab));
+    expect(tabsOf(examples.webToNativeEvents, 'chrome.changed')).toEqual(new Set([...APP_TABS, null]));
+    expect(tabsOf(examples.nativeToWebEvents, 'tab.selected')).toEqual(new Set(APP_TABS));
+  });
+
+  it('모르는 칸이 든 이벤트도 받는다', () => {
+    expect(v.is(nativeToWebEvents['tab.selected'], { tab: 'today', futureField: true })).toBe(true);
+    expect(v.is(webToNativeEvents['chrome.changed'], { tab: null, sheetOpen: false, canGoBack: false, futureField: 1 })).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ['모르는 탭', 'tab.selected', { tab: 'settings' }],
+    ['탭이 없음', 'tab.selected', {}],
+    ['음수 높이', 'layout.changed', { tabBarHeight: -1 }],
+    ['무한 높이', 'layout.changed', { tabBarHeight: Number.POSITIVE_INFINITY }],
+    ['숫자가 아닌 높이', 'layout.changed', { tabBarHeight: Number.NaN }],
+    ['글자 높이', 'layout.changed', { tabBarHeight: '49' }],
+    ['칸이 든 back.pressed', 'back.pressed', { any: 1 }],
+  ] as const)('받지 않을 이벤트를 거절한다: %s', (_, name, params) => {
+    expect(v.is(nativeToWebEvents[name], params)).toBe(false);
+  });
+
+  it('id가 든 메시지는 앱이 보낸 이벤트가 아니다', () => {
+    expect(v.is(nativeToWebEventSchema, { jsonrpc: '2.0', id: '1', method: 'back.pressed', params: {} })).toBe(false);
+  });
+
+  it('back.pressed에 칸을 넣으면 컴파일되지 않는다', () => {
+    // @ts-expect-error
+    const params: NativeToWebParams<'back.pressed'> = { any: 1 };
+    expect(v.is(nativeToWebEvents['back.pressed'], params)).toBe(false);
+  });
+});
+
+describe('앱이 탭바를 그리는 표시 (T474)', () => {
+  it('User-Agent 끝의 표시가 지금 버전이면 앱이 탭바를 그린다', () => {
+    expect(NATIVE_TABS_MARK).toBe('TooDayTabs/1');
+    expect(drawsNativeTabs('Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 TooDayTabs/1')).toBe(true);
+    expect(drawsNativeTabs('TooDayTabs/1')).toBe(true);
+  });
+
+  it.each([
+    ['표시가 없다', 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15'],
+    ['버전이 다르다', 'Mozilla/5.0 TooDayTabs/2'],
+    ['버전 앞에 0이 있다', 'Mozilla/5.0 TooDayTabs/01'],
+    ['표시가 끝이 아니다', 'Mozilla/5.0 TooDayTabs/1 Safari/605.1.15'],
+    ['끝에 공백이 있다', 'Mozilla/5.0 TooDayTabs/1 '],
+    ['다른 이름에 붙었다', 'Mozilla/5.0 XTooDayTabs/1'],
+    ['빈 문자열', ''],
+  ])('%s면 웹이 탭바를 그린다', (_, userAgent) => {
+    expect(drawsNativeTabs(userAgent)).toBe(false);
   });
 });
 

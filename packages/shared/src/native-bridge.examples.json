@@ -124,6 +124,84 @@
       "jsonrpc": "2.0",
       "method": "cookies.changed",
       "params": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "chrome.changed",
+      "params": {
+        "tab": "today",
+        "sheetOpen": false,
+        "canGoBack": false
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "chrome.changed",
+      "params": {
+        "tab": "projects",
+        "sheetOpen": true,
+        "canGoBack": true
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "chrome.changed",
+      "params": {
+        "tab": "insights",
+        "sheetOpen": false,
+        "canGoBack": true
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "chrome.changed",
+      "params": {
+        "tab": null,
+        "sheetOpen": false,
+        "canGoBack": true
+      }
+    }
+  ],
+  "nativeToWebEvents": [
+    {
+      "jsonrpc": "2.0",
+      "method": "tab.selected",
+      "params": {
+        "tab": "today"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "tab.selected",
+      "params": {
+        "tab": "projects"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "tab.selected",
+      "params": {
+        "tab": "insights"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "back.pressed",
+      "params": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "layout.changed",
+      "params": {
+        "tabBarHeight": 49
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "layout.changed",
+      "params": {
+        "tabBarHeight": 0
+      }
     }
   ],
   "errors": [

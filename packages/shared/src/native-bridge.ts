@@ -23,9 +23,30 @@ export const nativeMethods = {
   },
 } as const satisfies Record<string, { params: v.GenericSchema; result: v.GenericSchema }>;
 
+export const APP_TABS = ['today', 'projects', 'insights'] as const;
+export type AppTab = (typeof APP_TABS)[number];
+
+export const NATIVE_TABS_VERSION = 1;
+export const NATIVE_TABS_MARK = `TooDayTabs/${NATIVE_TABS_VERSION}`;
+
+const NATIVE_TABS_MARK_PATTERN = /(?:^|\s)TooDayTabs\/(\d+)$/;
+
+export function drawsNativeTabs(userAgent: string): boolean {
+  return NATIVE_TABS_MARK_PATTERN.exec(userAgent)?.[1] === String(NATIVE_TABS_VERSION);
+}
+
+const tabSchema = v.picklist(APP_TABS);
+
 export const webToNativeEvents = {
   initialized: emptyParams,
   'cookies.changed': emptyParams,
+  'chrome.changed': v.object({ tab: v.nullable(tabSchema), sheetOpen: v.boolean(), canGoBack: v.boolean() }),
+} as const satisfies Record<string, v.GenericSchema>;
+
+export const nativeToWebEvents = {
+  'tab.selected': v.object({ tab: tabSchema }),
+  'back.pressed': emptyParams,
+  'layout.changed': v.object({ tabBarHeight: v.pipe(v.number(), v.finite(), v.minValue(0)) }),
 } as const satisfies Record<string, v.GenericSchema>;
 
 export const NATIVE_ERROR_CODES = {
@@ -42,6 +63,9 @@ export type NativeCapability = Exclude<NativeMethod, 'initialize'>;
 export type NativeParams<M extends NativeMethod> = v.InferInput<(typeof nativeMethods)[M]['params']>;
 export type NativeResult<M extends NativeMethod> = v.InferOutput<(typeof nativeMethods)[M]['result']>;
 export type WebToNativeEvent = keyof typeof webToNativeEvents;
+export type WebToNativeParams<E extends WebToNativeEvent> = v.InferInput<(typeof webToNativeEvents)[E]>;
+export type NativeToWebEvent = keyof typeof nativeToWebEvents;
+export type NativeToWebParams<E extends NativeToWebEvent> = v.InferOutput<(typeof nativeToWebEvents)[E]>;
 
 const jsonrpc = v.literal('2.0');
 const absent = v.optional(v.never());
@@ -57,6 +81,13 @@ export const webToNativeEventSchema = v.object({
   jsonrpc,
   method: v.string(),
   params: v.unknown(),
+});
+
+export const nativeToWebEventSchema = v.object({
+  jsonrpc,
+  method: v.string(),
+  params: v.unknown(),
+  id: absent,
 });
 
 export const nativeAnswerSchema = v.union([

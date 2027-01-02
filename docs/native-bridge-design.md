@@ -180,6 +180,7 @@ Android의 리스너와 `reply`는 웹과 같은 CSP 아래에서 에뮬레이�
 - **업무 변경은 브리지 이벤트로 만들지 않는다.** 이미 SSE 신호와 커서가 한다.
 - **앱이 뒤로 갔다 온 것도 만들지 않는다.** 웹 표준인 `visibilitychange`를 쓴다. 두 플랫폼 모두 홈으로 나갔다 올 때 왔다(iOS 시뮬레이터 [T415](tasks/T415-ios-stage-zero-measurements.md), Android 에뮬레이터 [T420](tasks/T420-android-stage-zero-measurements.md)). iOS에서 앱 전환기만 열었다 닫을 때는 오지 않았다.
 - 모르는 이벤트는 버린다.
+- 2단계의 탭 이름(`APP_TABS`), 탭 구성 버전(`NATIVE_TABS_VERSION`), 이벤트의 `params`는 `packages/shared/src/native-bridge.ts`에 있다. `layout.changed`의 `tabBarHeight`는 0 이상의 유한한 CSS 픽셀이다([T474](tasks/T474-bridge-chrome-contract.md)).
 
 ## 4. 데이터
 
