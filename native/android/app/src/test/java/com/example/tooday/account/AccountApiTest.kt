@@ -48,6 +48,17 @@ class AccountApiTest {
     }
 
     @Test
+    fun signsUpWithTheKeyAndReturnsTheTokens() {
+        http.reply = HttpReply(200, """{"result":{"data":{"user":{"id":"u"},"accessToken":"a1","refreshToken":"r1"}}}""")
+        assertEquals(AppTokens("a1", "r1"), api.signUp(SignUpRequest("하나", "one@example.com", "password-1", "k-1")))
+        assertEquals("https://bff.example.com/trpc/auth.signup", http.requests.single().url)
+        assertEquals("하나", body().getString("name"))
+        assertEquals("one@example.com", body().getString("email"))
+        assertEquals("password-1", body().getString("password"))
+        assertEquals("k-1", body().getString("signupKey"))
+    }
+
+    @Test
     fun treatsMissingOrEmptyTokensAsMalformed() {
         val bodies = listOf(
             """{"user":{}}""",

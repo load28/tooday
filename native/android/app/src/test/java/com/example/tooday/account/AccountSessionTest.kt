@@ -47,6 +47,13 @@ class AccountSessionTest {
 
         override fun login(email: String, password: String) = loginResult()
 
+        val signUps = CopyOnWriteArrayList<SignUpRequest>()
+
+        override fun signUp(request: SignUpRequest): AppTokens {
+            signUps += request
+            return loginResult()
+        }
+
         override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome {
             refreshes += refreshToken to refreshKey
             onRefresh(refreshes.size)
@@ -112,6 +119,16 @@ class AccountSessionTest {
         assertEquals(old, vault.tokens())
         assertNull(vault.pendingRefreshKey())
         assertTrue(session.isSignedIn)
+    }
+
+    @Test
+    fun signUpSavesTheTokensAndDropsAnOldKey() {
+        vault.savePendingRefreshKey("stale")
+        val request = SignUpRequest("하나", "e", "p", "k")
+        session().signUp(request)
+        assertEquals(old, vault.tokens())
+        assertNull(vault.pendingRefreshKey())
+        assertEquals(listOf(request), api.signUps.toList())
     }
 
     @Test

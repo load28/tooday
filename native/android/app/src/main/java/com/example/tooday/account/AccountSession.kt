@@ -12,6 +12,8 @@ import org.json.JSONObject
 interface AccountService {
     fun login(email: String, password: String): AppTokens
 
+    fun signUp(request: SignUpRequest): AppTokens
+
     fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome
 
     fun issueWebTicket(accessToken: String): String
@@ -44,6 +46,15 @@ class AccountSession(
 
     fun signIn(email: String, password: String) {
         val tokens = api.login(email, password)
+        synchronized(lock) {
+            startNewSession()
+            vault.discardPendingRefreshKey()
+            vault.save(tokens)
+        }
+    }
+
+    fun signUp(request: SignUpRequest) {
+        val tokens = api.signUp(request)
         synchronized(lock) {
             startNewSession()
             vault.discardPendingRefreshKey()

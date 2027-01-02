@@ -1,0 +1,68 @@
+package com.example.tooday.account
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SignUpFormTest {
+    private val supply = ArrayDeque(listOf("k-1", "k-2", "k-3"))
+    private val form = SignUpForm { supply.removeFirst() }
+
+    @Test
+    fun trimsTheNameAndEmailAndMakesAKey() {
+        val checked = form.check(" 하나 ", " one@example.com \n", "password-1")
+        assertNull(checked.problem)
+        assertEquals(SignUpRequest("하나", "one@example.com", "password-1", "k-1"), checked.request)
+    }
+
+    @Test
+    fun stopsInputTheServerWouldRefuse() {
+        val cases = listOf(
+            Triple("   ", "one@example.com", "password-1") to SignUpMessage.NameRequired,
+            Triple("가".repeat(51), "one@example.com", "password-1") to SignUpMessage.NameTooLong,
+            Triple("하나", "not-an-email", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "one@example", "password-1") to SignUpMessage.EmailInvalid,
+            Triple("하나", "a".repeat(243) + "@example.com", "password-1") to SignUpMessage.EmailTooLong,
+            Triple("하나", "one@example.com", "short") to SignUpMessage.PasswordTooShort,
+            Triple("하나", "one@example.com", "p".repeat(129)) to SignUpMessage.PasswordTooLong,
+            Triple("하나", "one@example.com", "😀".repeat(65)) to SignUpMessage.PasswordTooLong,
+        )
+        for ((input, expected) in cases) {
+            val checked = form.check(input.first, input.second, input.third)
+            assertEquals(input.toString(), expected, checked.problem)
+            assertNull(checked.request)
+        }
+    }
+
+    @Test
+    fun keepsTheKeyForTheSameContentUntilSettled() {
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-1", form.check(" 하나", "one@example.com", "password-1").request!!.key)
+        assertEquals("k-2", form.check("둘", "one@example.com", "password-1").request!!.key)
+        form.settled()
+        assertEquals("k-3", form.check("둘", "one@example.com", "password-1").request!!.key)
+    }
+
+    @Test
+    fun dropsTheKeyAfterTheEmailIsTakenButNotAfterOtherFailures() {
+        form.check("하나", "one@example.com", "password-1")
+        assertEquals(SignUpMessage.Unexpected, form.failed(AccountApiException.Unavailable))
+        assertEquals("k-1", form.check("하나", "one@example.com", "password-1").request!!.key)
+        assertEquals(SignUpMessage.EmailTaken, form.failed(AccountApiException.Rejected(409, "EMAIL_TAKEN")))
+        assertEquals("k-2", form.check("하나", "one@example.com", "password-1").request!!.key)
+    }
+
+    @Test
+    fun choosesTheSameMessagesAsTheWeb() {
+        val cases = listOf(
+            AccountApiException.Rejected(409, "EMAIL_TAKEN") to SignUpMessage.EmailTaken,
+            AccountApiException.Rejected(409, "CONFLICT") to SignUpMessage.EmailTaken,
+            AccountApiException.Rejected(400, "PASSWORD_TOO_COMMON") to SignUpMessage.PasswordTooCommon,
+            AccountApiException.Rejected(429, "TOO_MANY_REQUESTS") to SignUpMessage.RateLimited,
+            AccountApiException.Rejected(503, "SERVER_BUSY") to SignUpMessage.ServerBusy,
+            AccountApiException.Rejected(400, "BAD_REQUEST") to SignUpMessage.Unexpected,
+            AccountApiException.Unavailable to SignUpMessage.Unexpected,
+        )
+        for ((error, expected) in cases) assertEquals(error.toString(), expected, SignUpForm.message(error))
+    }
+}

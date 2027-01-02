@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.tooday.account.LoginView
+import com.example.tooday.account.SignUpForm
+import com.example.tooday.account.SignUpView
 import com.example.tooday.app.AppGraph
 import com.example.tooday.app.AppModel
 import com.example.tooday.app.Screen
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private var shell: WebShell? = null
     private var model: AppModel? = null
     private var graph: AppGraph? = null
+    private val signUpForm = SignUpForm()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +78,10 @@ class MainActivity : ComponentActivity() {
         if (screen != Screen.Web) shell = null
         when (screen) {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
-            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
+            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker, model::signedIn, model::showSignUp).view)
+            Screen.SignUp -> showContent(
+                SignUpView(this, signUpForm, graph.session::signUp, graph.worker, model::signedIn, model::showSignIn).view,
+            )
             Screen.Web -> {
                 val web = shell ?: WebShell(
                     this,

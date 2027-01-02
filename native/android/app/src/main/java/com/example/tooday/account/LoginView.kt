@@ -18,6 +18,7 @@ class LoginView(
     private val signIn: (String, String) -> Unit,
     private val worker: Executor,
     private val onSignedIn: () -> Unit,
+    onSignUp: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val email = EditText(context).apply {
@@ -46,6 +47,10 @@ class LoginView(
         addView(password)
         addView(message)
         addView(submit)
+        addView(Button(context).apply {
+            setText(R.string.login_to_signup)
+            setOnClickListener { onSignUp() }
+        })
     }
 
     private fun submit() {
