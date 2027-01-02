@@ -69,6 +69,7 @@ class AppModel(
     var accountBusy = false
         private set
     private var accountReply: ((String) -> Unit)? = null
+    private var accountRun = 0
 
     fun close() {
         finishAccount("cancelled")
@@ -191,41 +192,40 @@ class AppModel(
     fun submitChangePassword(current: String, new: String, done: (AccountMessage?) -> Unit) {
         if (accountScreen != AccountScreen.ChangePassword || accountBusy) return
         AccountForm.changeProblem(current, new)?.let { return done(it) }
+        val run = accountRun
         accountBusy = true
         worker.execute {
             val failure = runCatching { account.changePassword(current, new) }.exceptionOrNull()
             main.execute {
                 when {
+                    run != accountRun -> Unit
                     failure is AccountSignedOutException -> signedOutDuringAccount()
                     failure != null -> {
                         accountBusy = false
                         done(AccountForm.message(failure))
                     }
-                    closed || screen != Screen.Web -> accountBusy = false
-                    else -> reopenAfterPasswordChange()
+                    else -> reopenAfterPasswordChange(run)
                 }
             }
         }
     }
 
-    private fun reopenAfterPasswordChange() {
-        val complete = {
-            accountBusy = false
-            finishAccount("completed")
-        }
+    private fun reopenAfterPasswordChange(run: Int) {
         worker.execute {
             val ticket = account.webTicket()
             main.execute {
                 when {
-                    closed || screen != Screen.Web -> accountBusy = false
+                    run != accountRun -> Unit
                     ticket == WebTicketResult.SignedOut -> signedOutDuringAccount()
                     ticket is WebTicketResult.Ticket -> account.openWebSession(ticket.value) { opened ->
                         main.execute {
-                            if (opened) lastRenewal = clock()
-                            complete()
+                            if (run == accountRun) {
+                                if (opened) lastRenewal = clock()
+                                finishAccount("completed")
+                            }
                         }
                     }
-                    else -> complete()
+                    else -> finishAccount("completed")
                 }
             }
         }
@@ -234,11 +234,13 @@ class AppModel(
     fun submitDeleteAccount(password: String, done: (AccountMessage?) -> Unit) {
         if (accountScreen != AccountScreen.DeleteAccount || accountBusy) return
         AccountForm.deleteProblem(password)?.let { return done(it) }
+        val run = accountRun
         accountBusy = true
         worker.execute {
             val failure = runCatching { account.deleteAccount(password) }.exceptionOrNull()
             main.execute {
                 when {
+                    run != accountRun -> Unit
                     failure is AccountSignedOutException -> signedOutDuringAccount()
                     failure != null -> {
                         accountBusy = false
@@ -246,10 +248,11 @@ class AppModel(
                     }
                     else -> account.clearWebData {
                         main.execute {
-                            accountBusy = false
-                            finishAccount("completed")
-                            lastRenewal = null
-                            move(Screen.SignIn)
+                            if (run == accountRun) {
+                                finishAccount("completed")
+                                lastRenewal = null
+                                move(Screen.SignIn)
+                            }
                         }
                     }
                 }
@@ -258,13 +261,14 @@ class AppModel(
     }
 
     private fun signedOutDuringAccount() {
-        accountBusy = false
         finishAccount("cancelled")
         move(Screen.SignIn)
     }
 
     private fun finishAccount(status: String) {
         val reply = accountReply ?: return
+        accountRun += 1
+        accountBusy = false
         accountReply = null
         accountScreen = null
         if (!closed) showAccount(null)
@@ -315,7 +319,6 @@ class AppModel(
     }
 
     fun endSession(done: () -> Unit) {
-        accountBusy = false
         finishAccount("cancelled")
         ender.execute {
             account.signOut()

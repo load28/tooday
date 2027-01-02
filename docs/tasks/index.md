@@ -487,3 +487,4 @@
 | T464 | [iOS 앱 세션이 비밀번호 변경과 계정 삭제를 부른다](T464-ios-account-actions.md) | 높음 | ✅ 완료 |
 | T466 | [Android 앱 세션이 비밀번호 변경과 계정 삭제를 부른다](T466-android-account-actions.md) | 높음 | ✅ 완료 |
 | T467 | [Android 앱이 account.open으로 비밀번호 변경과 계정 삭제 화면을 연다](T467-android-account-screens.md) | 높음 | ✅ 완료 |
+| T469 | [Android 계정 화면의 늦게 끝난 명령이 새 세션을 건드리지 않게 한다](T469-android-account-run.md) | 높음 | ✅ 완료 |
