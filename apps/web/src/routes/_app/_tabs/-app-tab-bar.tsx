@@ -1,17 +1,8 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, ChartColumn, LayoutGrid } from 'lucide-react';
+import { activeTab, tabDestination } from '@/routes/_app/_tabs/-tabs';
 import { useT } from '@/shared/i18n';
 import { TabBar } from '@/shared/ui';
-
-const TAB_PATH = {
-  today: '/today',
-  projects: '/projects',
-  insights: '/insights',
-} as const;
-
-type AppTab = keyof typeof TAB_PATH;
-
-const TABS = Object.keys(TAB_PATH) as AppTab[];
 
 /**
  * today/projects/insights 하단 내비 프리셋 — feature 간 내비게이션 조립이므로 배선 층(routes)이
@@ -29,7 +20,7 @@ export function AppTabBar() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const t = useT();
 
-  const active = TABS.find((tab) => pathname.startsWith(TAB_PATH[tab])) ?? 'today';
+  const active = activeTab(pathname);
 
   return (
     <TabBar
@@ -41,7 +32,8 @@ export function AppTabBar() {
       ]}
       activeKey={active}
       onSelect={(tab) => {
-        if (pathname !== TAB_PATH[tab]) void navigate({ to: TAB_PATH[tab] });
+        const to = tabDestination(pathname, tab);
+        if (to) void navigate({ to });
       }}
     />
   );

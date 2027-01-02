@@ -3,9 +3,10 @@ import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from '@tanst
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools';
 import { createIsomorphicFn } from '@tanstack/react-start';
 import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css?url';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { getCspNonce } from '@/app/csp-nonce';
 import globalCss from '@/app/global.css?url';
+import { browserDrawsNativeTabs, requestDrawsNativeTabs } from '@/app/native-tabs';
 import { RELOAD_ON_MISSING_ENTRY_SCRIPT } from '@/app/reload-on-missing-entry';
 import { RESTORED_DOCUMENT_SCRIPT } from '@/app/restored-document';
 import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
@@ -22,10 +23,12 @@ const resolveRequestLocale = createIsomorphicFn()
     return resolveLocale(getRequestHeader('Accept-Language'));
   });
 
+const resolveRequestNativeTabs = createIsomorphicFn().client(browserDrawsNativeTabs).server(requestDrawsNativeTabs);
+
 export const Route = createRootRouteWithContext<RouterAppContext>()({
   loader: async () => {
-    const locale = await resolveRequestLocale();
-    return { locale };
+    const [locale, nativeTabs] = await Promise.all([resolveRequestLocale(), resolveRequestNativeTabs()]);
+    return { locale, nativeTabs };
   },
   component: RootComponent,
   head: () => ({
@@ -63,8 +66,13 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
 
 function RootComponent() {
   const { locale } = Route.useLoaderData();
-  const { auth } = Route.useRouteContext();
+  const { auth, nativeConnection } = Route.useRouteContext();
   const dictionary = getDictionary(locale);
+  useEffect(() => {
+    void nativeConnection.then((connection) => {
+      if (connection.kind === 'app') connection.bridge.notify('initialized', {});
+    });
+  }, [nativeConnection]);
   return (
     <I18nProvider value={{ locale, dictionary }}>
       <AuthServerCacheProvider cache={auth}>

@@ -9,6 +9,7 @@ import { type NativeConnection, startNativeConnection } from '@/app/native-bridg
 import { endAppSession } from '@/app/native-bridge/session-end';
 import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
+import { connectNativeTabs } from '@/app/native-tabs';
 import { reopenPage } from '@/app/reopen-page';
 import { receivesSessionCookies } from '@/app/ssr-headers';
 import { subscribeTaskEvents } from '@/app/task-events';
@@ -18,6 +19,7 @@ import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { taskHydrationSchema } from '@/entities/task/hydration';
 import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import type { OpenAccountScreen } from '@/features/auth/settings-security-section';
+import { tabDestination } from '@/routes/_app/_tabs/-tabs';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
 import { parseOutput } from '@/shared/parse-output';
@@ -57,6 +59,17 @@ export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
   const askAppToReconnect = createSessionReconnect(nativeConnection);
+  void nativeConnection.then((connection) => {
+    if (connection.kind !== 'app') return;
+    connectNativeTabs(
+      connection.bridge,
+      (tab) => {
+        const to = tabDestination(router.latestLocation.pathname, tab);
+        if (to) void router.navigate({ to });
+      },
+      connection.tabBarHeight,
+    );
+  });
   let handedOver: SessionReconnect | undefined;
   function reconnectSession(): Promise<SessionReconnect> {
     const answer = handedOver;
