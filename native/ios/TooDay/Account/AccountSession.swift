@@ -21,23 +21,30 @@ enum WebTicketResult: Equatable {
 
 actor AccountSession {
   static let supersededRetryWindow: Duration = .seconds(5)
+  static let supersededBaseDelay: Duration = .milliseconds(200)
+  static let supersededMaxDelay: Duration = .seconds(2)
 
   private let api: AccountService
   private let vault: TokenVault
   private let pause: @Sendable (Duration) async -> Void
   private let newRefreshKey: @Sendable () -> String
-  private var renewing: Task<SessionRenewal, Never>?
+  private let jitter: @Sendable () -> Double
+  private var generation = 0
+  private var renewing: (generation: Int, task: Task<SessionRenewal, Never>)?
+  private(set) var renewCalls = 0
 
   init(
     api: AccountService,
     vault: TokenVault,
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-    newRefreshKey: @escaping @Sendable () -> String = AccountSession.randomRefreshKey
+    newRefreshKey: @escaping @Sendable () -> String = AccountSession.randomRefreshKey,
+    jitter: @escaping @Sendable () -> Double = { Double.random(in: 0...1) }
   ) {
     self.api = api
     self.vault = vault
     self.pause = pause
     self.newRefreshKey = newRefreshKey
+    self.jitter = jitter
   }
 
   static func randomRefreshKey() -> String {
@@ -49,42 +56,56 @@ actor AccountSession {
 
   func signIn(email: String, password: String) async throws {
     let tokens = try await api.login(email: email, password: password)
+    startNewSession()
     try vault.discardPendingRefreshKey()
     try vault.save(tokens)
   }
 
+  func signOut() {
+    startNewSession()
+    let tokens = try? vault.tokens()
+    try? vault.clear()
+    guard let tokens else { return }
+    let api = self.api
+    Task { try? await api.logout(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken) }
+  }
+
   func renew() async -> SessionRenewal {
-    if let renewing { return await renewing.value }
-    let task = Task { await self.renewOnce() }
-    renewing = task
+    renewCalls += 1
+    if let renewing, renewing.generation == generation { return await renewing.task.value }
+    let started = generation
+    let task = Task { await self.renewOnce(in: started) }
+    renewing = (started, task)
     let result = await task.value
-    renewing = nil
+    if renewing?.generation == started { renewing = nil }
     return result
   }
 
   func webTicket() async -> WebTicketResult {
+    let started = generation
     guard let tokens = try? vault.tokens() else { return .signedOut }
-    switch await issue(with: tokens) {
+    let first = await issue(with: tokens)
+    guard started == generation else { return .signedOut }
+    switch first {
     case .ticket(let ticket): return .ticket(ticket)
+    case .failed: return .unavailable
     case .unauthorized:
       switch await renew() {
       case .signedOut: return .signedOut
       case .unavailable: return .unavailable
       case .renewed:
-        guard let renewed = try? vault.tokens(), case .ticket(let ticket) = await issue(with: renewed) else {
-          return .unavailable
-        }
+        guard started == generation, let renewed = try? vault.tokens() else { return .signedOut }
+        let second = await issue(with: renewed)
+        guard started == generation else { return .signedOut }
+        guard case .ticket(let ticket) = second else { return .unavailable }
         return .ticket(ticket)
       }
-    case .failed: return .unavailable
     }
   }
 
-  func signOut() async {
-    let tokens = try? vault.tokens()
-    try? vault.clear()
-    guard let tokens else { return }
-    try? await api.logout(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken)
+  private func startNewSession() {
+    generation += 1
+    renewing = nil
   }
 
   private enum Issued {
@@ -103,11 +124,12 @@ actor AccountSession {
     }
   }
 
-  private func renewOnce() async -> SessionRenewal {
+  private func renewOnce(in started: Int) async -> SessionRenewal {
     let clock = ContinuousClock()
-    let giveUpAt = clock.now + Self.supersededRetryWindow
-    var attempt = 0
+    var giveUpAt: ContinuousClock.Instant?
+    var superseded = 0
     while true {
+      guard started == generation else { return isSignedIn ? .renewed : .signedOut }
       guard let tokens = try? vault.tokens() else { return .signedOut }
       let key: String
       do {
@@ -120,7 +142,9 @@ actor AccountSession {
       } catch {
         return .unavailable
       }
-      switch await api.refresh(refreshToken: tokens.refreshToken, refreshKey: key) {
+      let outcome = await api.refresh(refreshToken: tokens.refreshToken, refreshKey: key)
+      guard started == generation else { return isSignedIn ? .renewed : .signedOut }
+      switch outcome {
       case .renewed(let renewed):
         do {
           try vault.save(renewed)
@@ -135,9 +159,12 @@ actor AccountSession {
       case .unavailable:
         return .unavailable
       case .superseded:
-        guard clock.now < giveUpAt else { return .unavailable }
-        attempt += 1
-        await pause(.milliseconds(min(2_000, 200 << min(attempt, 4))))
+        let deadline = giveUpAt ?? clock.now + Self.supersededRetryWindow
+        giveUpAt = deadline
+        guard clock.now < deadline else { return .unavailable }
+        let ceiling = min(Self.supersededMaxDelay, Self.supersededBaseDelay * (1 << min(superseded, 4)))
+        superseded += 1
+        await pause(ceiling * jitter())
       }
     }
   }

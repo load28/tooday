@@ -13,6 +13,10 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
   var ticketAnswers: [Result<String, AccountAPIError>] = []
   private var gates: [CheckedContinuation<Void, Never>] = []
   var holdRefresh = false
+  var holdLogout = false
+  var onRefresh: (@Sendable (Int) -> Void)?
+  var onLogout: (@Sendable () -> Void)?
+  private var logoutGates: [CheckedContinuation<Void, Never>] = []
 
   var refreshes: [(String, String)] { lock.withLock { _refreshes } }
   var tickets: [String] { lock.withLock { _tickets } }
@@ -30,7 +34,11 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
   func login(email: String, password: String) async throws -> AppTokens { try loginResult.get() }
 
   func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome {
-    lock.withLock { _refreshes.append((refreshToken, refreshKey)) }
+    let count = lock.withLock {
+      _refreshes.append((refreshToken, refreshKey))
+      return _refreshes.count
+    }
+    onRefresh?(count)
     if holdRefresh { await withCheckedContinuation { gate in lock.withLock { gates.append(gate) } } }
     return lock.withLock { refreshAnswers.isEmpty ? .unavailable : refreshAnswers.removeFirst() }
   }
@@ -41,7 +49,9 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
   }
 
   func logout(accessToken: String, refreshToken: String) async throws {
+    onLogout?()
     lock.withLock { _logouts.append((accessToken, refreshToken)) }
+    if holdLogout { await withCheckedContinuation { gate in lock.withLock { logoutGates.append(gate) } } }
   }
 }
 
@@ -110,12 +120,30 @@ struct AccountSessionTests {
     #expect(store.items.isEmpty)
   }
 
-  @Test func renewRetriesASupersededAnswerWithTheLatestTokens() async throws {
+  @Test func renewRetriesASupersededAnswerWithTheLatestTokensAndTheSameKey() async throws {
     try vault.save(old)
     api.refreshAnswers = [.superseded, .renewed(new)]
+    let vault = self.vault
+    let latest = AppTokens(accessToken: "a9", refreshToken: "r9")
+    api.onRefresh = { count in if count == 1 { try? vault.save(latest) } }
     #expect(await session().renew() == .renewed)
-    #expect(api.refreshes.count == 2)
+    #expect(api.refreshes.map(\.0) == ["r1", "r9"])
+    #expect(api.refreshes.map(\.1) == ["key-1", "key-1"])
     #expect(try vault.tokens() == new)
+  }
+
+  @Test func aSupersededRenewalGivesUpAfterTheWindowWithJitteredPauses() async throws {
+    try vault.save(old)
+    api.refreshAnswers = Array(repeating: .superseded, count: 100)
+    let pauses = Pauses()
+    let session = AccountSession(
+      api: api, vault: vault, pause: { await pauses.wait($0) }, newRefreshKey: { "key" }, jitter: { 0.5 })
+    let clock = ContinuousClock()
+    let started = clock.now
+    #expect(await session.renew() == .unavailable)
+    #expect(clock.now - started < .seconds(7))
+    #expect(await pauses.first == .milliseconds(100))
+    #expect(try vault.pendingRefreshKey() == "key")
   }
 
   @Test func renewWithoutTokensIsSignedOut() async throws {
@@ -131,7 +159,7 @@ struct AccountSessionTests {
     let first = Task { await session.renew() }
     try await waitFor { api.waiting == 1 }
     let second = Task { await session.renew() }
-    try await Task.sleep(for: .milliseconds(50))
+    while await session.renewCalls < 2 { await Task.yield() }
     api.release()
     #expect(await first.value == .renewed)
     #expect(await second.value == .renewed)
@@ -174,10 +202,66 @@ struct AccountSessionTests {
   @Test func signOutClearsFirstAndRevokesWithTheOldTokens() async throws {
     try vault.save(old)
     try vault.savePendingRefreshKey("key")
+    let vault = self.vault
+    let emptyAtLogout = Flag()
+    api.onLogout = { emptyAtLogout.set((try? vault.tokens()) == nil) }
     await session().signOut()
     #expect(store.items.isEmpty)
+    try await waitFor { api.logouts.count == 1 }
+    #expect(emptyAtLogout.value)
     #expect(api.logouts.map(\.0) == ["a1"])
     #expect(api.logouts.map(\.1) == ["r1"])
+  }
+
+  @Test func signOutDoesNotWaitForTheRevocation() async throws {
+    try vault.save(old)
+    api.holdLogout = true
+    let session = session()
+    await session.signOut()
+    #expect(store.items.isEmpty)
+    #expect(await session.isSignedIn == false)
+  }
+
+  @Test func signingOutDuringARenewalKeepsTheVaultEmpty() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    await session.signOut()
+    api.release()
+    #expect(await renewing.value == .signedOut)
+    #expect(try vault.tokens() == nil)
+    #expect(try vault.pendingRefreshKey() == nil)
+  }
+
+  @Test func signingInDuringARenewalKeepsTheNewAccount() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(new)]
+    api.loginResult = .success(AppTokens(accessToken: "b1", refreshToken: "s1"))
+    api.holdRefresh = true
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    try await session.signIn(email: "other", password: "p")
+    api.release()
+    _ = await renewing.value
+    #expect(try vault.tokens() == AppTokens(accessToken: "b1", refreshToken: "s1"))
+  }
+
+  @Test func aTicketFromBeforeASignOutIsNotHandedOut() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    let session = session()
+    let ticket = Task { await session.webTicket() }
+    try await waitFor { api.waiting == 1 }
+    await session.signOut()
+    api.release()
+    #expect(await ticket.value == .signedOut)
+    #expect(api.tickets == ["a1"])
   }
 
   @Test func aRandomKeyHasTheRefreshKeyShape() {
@@ -185,6 +269,21 @@ struct AccountSessionTests {
     #expect(key.count == 64)
     #expect(key.allSatisfy { $0.isHexDigit && !$0.isUppercase })
     #expect(key != AccountSession.randomRefreshKey())
+  }
+}
+
+final class Flag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored = false
+  var value: Bool { lock.withLock { stored } }
+  func set(_ value: Bool) { lock.withLock { stored = value } }
+}
+
+actor Pauses {
+  private(set) var first: Duration?
+  func wait(_ duration: Duration) async {
+    if first == nil { first = duration }
+    try? await Task.sleep(for: duration)
   }
 }
 
