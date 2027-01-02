@@ -74,10 +74,8 @@ struct AccountAPI {
     var request = URLRequest(url: bffOrigin.appending(path: "trpc/\(procedure)"))
     request.httpMethod = "POST"
     request.setValue("native", forHTTPHeaderField: "X-Client")
-    if let input {
-      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      request.httpBody = try JSONSerialization.data(withJSONObject: input)
-    }
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let input { request.httpBody = try JSONSerialization.data(withJSONObject: input) }
     if let accessToken { request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization") }
     let data: Data
     let response: HTTPURLResponse
@@ -88,7 +86,8 @@ struct AccountAPI {
     }
     if (200..<300).contains(response.statusCode) { return data }
     if response.statusCode >= 500 { throw AccountAPIError.unavailable }
-    let code = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.data?.code
+    let details = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.data
+    let code = details?.appCode ?? details?.code
     throw AccountAPIError.rejected(status: response.statusCode, code: code)
   }
 
@@ -107,7 +106,10 @@ private struct ResultEnvelope<T: Decodable>: Decodable {
 
 private struct ErrorEnvelope: Decodable {
   struct Body: Decodable {
-    struct Details: Decodable { let code: String? }
+    struct Details: Decodable {
+      let code: String?
+      let appCode: String?
+    }
     let data: Details?
   }
   let error: Body

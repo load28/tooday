@@ -26,8 +26,9 @@ struct AccountAPITests {
   var api: AccountAPI { AccountAPI(bffOrigin: URL(string: "https://bff.example.com")!, http: http) }
   let ticket = String(repeating: "ab", count: 32)
 
-  static func error(_ status: Int, _ code: String) -> String {
-    #"{"error":{"message":"x","code":-32001,"data":{"code":"\#(code)","httpStatus":\#(status)}}}"#
+  static func error(_ status: Int, _ code: String, appCode: String? = nil) -> String {
+    let app = appCode.map { #","appCode":"\#($0)""# } ?? ""
+    return #"{"error":{"message":"x","code":-32001,"data":{"code":"\#(code)","httpStatus":\#(status)\#(app)}}}"#
   }
 
   @Test func logsInAsANativeClientAndReturnsTheTokens() async throws {
@@ -49,7 +50,7 @@ struct AccountAPITests {
   }
 
   @Test func reportsARejectedLoginWithItsCode() async throws {
-    http.reply = (401, Self.error(401, "INVALID_CREDENTIALS"))
+    http.reply = (401, Self.error(401, "UNAUTHORIZED", appCode: "INVALID_CREDENTIALS"))
     await #expect(throws: AccountAPIError.rejected(status: 401, code: "INVALID_CREDENTIALS")) {
       try await api.login(email: "e", password: "p")
     }
@@ -75,15 +76,24 @@ struct AccountAPITests {
   }
 
   @Test(arguments: [
-    (401, "UNAUTHORIZED", RefreshOutcome.signedOut),
-    (409, "REFRESH_SUPERSEDED", RefreshOutcome.superseded),
-    (409, "CONFLICT", RefreshOutcome.unavailable),
-    (429, "TOO_MANY_REQUESTS", RefreshOutcome.unavailable),
-    (500, "INTERNAL_SERVER_ERROR", RefreshOutcome.unavailable),
-  ])
-  func refreshSortsTheAnswer(status: Int, code: String, expected: RefreshOutcome) async throws {
-    http.reply = (status, Self.error(status, code))
+    (401, "UNAUTHORIZED", nil, RefreshOutcome.signedOut),
+    (409, "CONFLICT", "REFRESH_SUPERSEDED", RefreshOutcome.superseded),
+    (409, "CONFLICT", nil, RefreshOutcome.unavailable),
+    (429, "TOO_MANY_REQUESTS", nil, RefreshOutcome.unavailable),
+    (500, "INTERNAL_SERVER_ERROR", nil, RefreshOutcome.unavailable),
+  ] as [(Int, String, String?, RefreshOutcome)])
+  func refreshSortsTheAnswer(status: Int, code: String, appCode: String?, expected: RefreshOutcome) async throws {
+    http.reply = (status, Self.error(status, code, appCode: appCode))
     #expect(await api.refresh(refreshToken: "r1", refreshKey: "key") == expected)
+  }
+
+  @Test(arguments: [
+    #"{"result":{"data":{"user":{"id":"u"},"accessToken":"","refreshToken":"r1"}}}"#,
+    #"{"result":{"data":{"user":{"id":"u"},"accessToken":"a1","refreshToken":""}}}"#,
+  ])
+  func treatsEmptyTokensAsMalformed(body: String) async throws {
+    http.reply = (200, body)
+    await #expect(throws: AccountAPIError.malformed) { try await api.login(email: "e", password: "p") }
   }
 
   @Test func refreshWithoutTokensIsUnavailable() async throws {
@@ -98,10 +108,13 @@ struct AccountAPITests {
     #expect(request.url?.lastPathComponent == "auth.issueWebTicket")
     #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a1")
     #expect(request.value(forHTTPHeaderField: "X-Client") == "native")
+    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
     #expect(request.httpBody == nil)
   }
 
-  @Test(arguments: ["short", String(repeating: "AB", count: 32), String(repeating: "zz", count: 32)])
+  @Test(arguments: [
+    "short", String(repeating: "AB", count: 32), String(repeating: "zz", count: 32), String(repeating: "ab", count: 33),
+  ])
   func rejectsATicketOfTheWrongShape(value: String) async throws {
     http.reply = (200, #"{"result":{"data":{"ticket":"\#(value)"}}}"#)
     await #expect(throws: AccountAPIError.malformed) { try await api.issueWebTicket(accessToken: "a1") }
