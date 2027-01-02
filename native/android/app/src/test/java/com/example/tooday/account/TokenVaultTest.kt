@@ -2,6 +2,7 @@ package com.example.tooday.account
 
 import java.io.File
 import java.nio.file.Files
+import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -14,10 +15,12 @@ import org.junit.Test
 class TokenVaultTest {
     private class FlipCipher : SecretCipher {
         var broken = false
+        var providerFails = false
 
         override fun encrypt(plain: ByteArray) = byteArrayOf(MARK) + plain.map { (it.toInt() xor 0x5a).toByte() }
 
         override fun decrypt(sealed: ByteArray): ByteArray {
+            if (providerFails) throw ProviderException("keystore failed")
             if (broken || sealed.firstOrNull() != MARK) throw AEADBadTagException("tampered")
             return sealed.drop(1).map { (it.toInt() xor 0x5a).toByte() }.toByteArray()
         }
@@ -67,15 +70,37 @@ class TokenVaultTest {
     }
 
     @Test
-    fun treatsAMalformedRecordAsNone() {
-        File(directory, "account").mkdirs()
-        File(File(directory, "account"), TokenVault.TOKENS_FILE).writeBytes(cipher.encrypt("v1\nonly-one".toByteArray()))
+    fun treatsAKeystoreFailureLikeAnUnreadableFile() {
+        vault.save(tokens)
+        cipher.providerFails = true
         assertNull(vault.tokens())
+        assertFalse(File(File(directory, "account"), TokenVault.TOKENS_FILE).exists())
+    }
+
+    private fun storeRecord(record: String) {
+        File(directory, "account").mkdirs()
+        File(File(directory, "account"), TokenVault.TOKENS_FILE).writeBytes(cipher.encrypt(record.toByteArray()))
+    }
+
+    @Test
+    fun treatsAMalformedRecordAsNone() {
+        for (record in listOf("v1\nonly-one", "v2\naccess\nrefresh", "v1\n\nrefresh", "v1\naccess\n", "v1\na\nr\nextra")) {
+            storeRecord(record)
+            assertNull(record, vault.tokens())
+        }
     }
 
     @Test
     fun refusesTokensThatWouldBreakTheRecord() {
         assertThrows(IllegalArgumentException::class.java) { vault.save(AppTokens("a\nb", "r")) }
+        assertThrows(IllegalArgumentException::class.java) { vault.save(AppTokens("a", "r\nx")) }
+        assertNull(vault.tokens())
+    }
+
+    @Test
+    fun treatsAnEmptyRefreshKeyAsNone() {
+        vault.savePendingRefreshKey("")
+        assertNull(vault.pendingRefreshKey())
     }
 
     @Test

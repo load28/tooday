@@ -85,7 +85,7 @@ struct AccountAPI: AccountService {
       throw AccountAPIError.unavailable
     }
     if (200..<300).contains(response.statusCode) { return data }
-    if response.statusCode >= 500 { throw AccountAPIError.unavailable }
+    if response.statusCode >= 500 && response.statusCode != 503 { throw AccountAPIError.unavailable }
     let details = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.data
     let code = details?.appCode ?? details?.code
     throw AccountAPIError.rejected(status: response.statusCode, code: code)

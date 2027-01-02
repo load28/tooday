@@ -1,7 +1,9 @@
 package com.example.tooday.account
 
 import java.io.File
+import java.io.FileOutputStream
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 
 data class AppTokens(val accessToken: String, val refreshToken: String)
 
@@ -43,6 +45,9 @@ class TokenVault(private val cipher: SecretCipher, private val directory: File) 
         } catch (_: GeneralSecurityException) {
             file.delete()
             null
+        } catch (_: ProviderException) {
+            file.delete()
+            null
         }
     }
 
@@ -50,7 +55,10 @@ class TokenVault(private val cipher: SecretCipher, private val directory: File) 
         directory.mkdirs()
         val sealed = cipher.encrypt(value.toByteArray(Charsets.UTF_8))
         val temporary = File(directory, "$name.tmp")
-        temporary.writeBytes(sealed)
+        FileOutputStream(temporary).use { stream ->
+            stream.write(sealed)
+            stream.fd.sync()
+        }
         if (!temporary.renameTo(File(directory, name))) {
             temporary.delete()
             throw java.io.IOException("could not replace $name")
