@@ -9,7 +9,7 @@ import { accountErrorMessage } from '@/features/auth/account-errors';
 import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
 import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
 import { LogoutAllConfirmationSheet } from '@/features/auth/logout-sheets';
-import { SecuritySection } from '@/features/auth/settings-security-section';
+import { type OpenAccountScreen, SecuritySection } from '@/features/auth/settings-security-section';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 
@@ -20,7 +20,7 @@ function trpcError(code: string, appCode?: string) {
   return TRPCClientError.from({ error: { message: 'x', code: -32_000, data: { code, appCode } } });
 }
 
-function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+function renderSecurity(overrides: Partial<AuthTransport> = {}, openAccountScreen: OpenAccountScreen = async () => 'not-in-app') {
   const transport: AuthTransport = {
     getCurrentUser: vi.fn(async () => ({ user })),
     login: vi.fn(async () => user),
@@ -36,11 +36,12 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
   };
   const cache = createAuthServerCache(transport);
   const onDone = vi.fn();
+  const onNotice = vi.fn();
   render(
     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
       <AuthServerCacheProvider cache={cache}>
         <SettingsStoreProvider>
-          <SecuritySection />
+          <SecuritySection openAccountScreen={openAccountScreen} onNotice={onNotice} />
           <ChangePasswordSheet onDone={onDone} />
           <LogoutAllConfirmationSheet />
           <DeleteAccountSheet />
@@ -48,7 +49,7 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
       </AuthServerCacheProvider>
     </I18nProvider>,
   );
-  return { transport, onDone, cache };
+  return { transport, onDone, onNotice, cache };
 }
 
 // Ark Dialog는 열림이 비동기라 find*로 기다린다
@@ -421,5 +422,50 @@ describe('설정 > 보안 (T051 D)', () => {
     await click(t.settings.security.deleteAccount.confirm);
     await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
     expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
+  });
+});
+
+describe('앱 안에서는 비밀번호 변경과 계정 삭제를 앱 화면으로 연다 (T463)', () => {
+  it('앱이 화면을 열면 웹 시트를 열지 않고 요청도 보내지 않는다', async () => {
+    const openAccountScreen = vi.fn<OpenAccountScreen>(async () => 'cancelled');
+    const { transport, onNotice } = renderSecurity({}, openAccountScreen);
+    await click(t.settings.security.changePassword.action);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: t.settings.security.deleteAccount.action })).toHaveProperty('disabled', false),
+    );
+    await click(t.settings.security.deleteAccount.action);
+    await waitFor(() => expect(openAccountScreen).toHaveBeenCalledTimes(2));
+    expect(openAccountScreen.mock.calls).toEqual([['change-password'], ['delete-account']]);
+    expect(screen.queryByLabelText(t.settings.security.currentPassword)).toBeNull();
+    expect(screen.queryByText(t.settings.security.deleteAccount.warningTitle)).toBeNull();
+    expect(transport.changePassword).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it('앱에서 비밀번호를 바꾸면 웹과 같은 안내를 보인다', async () => {
+    const { onNotice } = renderSecurity({}, async () => 'completed');
+    await click(t.settings.security.changePassword.action);
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(t.settings.security.changePassword.done));
+  });
+
+  it('앱이 답하지 못하면 일반 오류 문구를 보인다', async () => {
+    const { onNotice } = renderSecurity({}, async () => 'failed');
+    await click(t.settings.security.deleteAccount.action);
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(t.settings.security.error.unexpected));
+  });
+
+  it('앱 화면이 열려 있는 동안에는 두 버튼을 다시 누를 수 없다', async () => {
+    let answer: (value: 'cancelled') => void = () => {};
+    const openAccountScreen = vi.fn<OpenAccountScreen>(() => new Promise((resolve) => (answer = resolve)));
+    renderSecurity({}, openAccountScreen);
+    await click(t.settings.security.changePassword.action);
+    const buttons = [t.settings.security.changePassword.action, t.settings.security.deleteAccount.action].map((name) =>
+      screen.getByRole('button', { name }),
+    );
+    for (const button of buttons) expect(button).toHaveProperty('disabled', true);
+    answer('cancelled');
+    await waitFor(() => expect(buttons[0]).toHaveProperty('disabled', false));
+    expect(buttons[1]).toHaveProperty('disabled', false);
+    expect(openAccountScreen).toHaveBeenCalledTimes(1);
   });
 });

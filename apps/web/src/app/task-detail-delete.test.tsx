@@ -100,6 +100,7 @@ async function openDetail() {
       loadSignedInCode: async () => {},
       endSession: () => auth.clear(),
       nativeConnection: Promise.resolve({ kind: 'browser' } as const),
+      openAccountScreen: async () => 'not-in-app' as const,
       reconnectSession: async () => 'not-in-app' as const,
     },
   });

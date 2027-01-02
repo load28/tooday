@@ -68,7 +68,7 @@ describe('비밀번호 칸은 넘는 입력을 자르지 않는다 (T407)', () =
 
     renderWithAuth(
       <>
-        <SecuritySection />
+        <SecuritySection openAccountScreen={async () => 'not-in-app'} onNotice={vi.fn()} />
         <ChangePasswordSheet onDone={vi.fn()} />
         <DeleteAccountSheet />
       </>,
