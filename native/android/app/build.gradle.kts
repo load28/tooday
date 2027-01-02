@@ -22,9 +22,11 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "WEB_ORIGIN", "\"http://localhost:3000\"")
+            buildConfigField("String", "BFF_ORIGIN", "\"http://localhost:3002\"")
         }
         release {
             buildConfigField("String", "WEB_ORIGIN", "\"https://app.example.com\"")
+            buildConfigField("String", "BFF_ORIGIN", "\"https://api.example.com\"")
             isMinifyEnabled = false
         }
     }
@@ -51,6 +53,7 @@ dependencies {
     implementation(libs.androidx.webkit)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.core)
