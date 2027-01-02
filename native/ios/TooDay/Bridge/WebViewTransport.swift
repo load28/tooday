@@ -26,6 +26,14 @@ final class WebViewTransport: NSObject, WKScriptMessageHandler {
     }
   }
 
+  func notify(_ method: String, params: some Encodable) async {
+    guard
+      let params = try? JSONValue(encoding: params),
+      let data = try? JSONEncoder().encode(JSONValue.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": params]))
+    else { return }
+    await send(String(decoding: data, as: UTF8.self))
+  }
+
   private func send(_ text: String) async {
     guard let webView, let url = webView.url, WebOrigin(of: url) == webOrigin else { return }
     _ = try? await webView.callAsyncJavaScript(

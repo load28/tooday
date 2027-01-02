@@ -28,18 +28,25 @@ struct Dispatcher {
   private struct InitializeResult: Encodable {
     let `protocol`: Int
     let capabilities: [String]
+    let tabBarHeight: Double?
   }
 
   private let handlers: [String: BridgeHandler]
+  private let events: [String: @MainActor (JSONValue) -> Void]
 
-  init(handlers: [BridgeHandler]) {
+  init(
+    handlers: [BridgeHandler],
+    events: [String: @MainActor (JSONValue) -> Void] = [:],
+    initializing: @escaping @MainActor () -> Double? = { nil }
+  ) {
     let capabilities = handlers.map(\.method)
     let conflict = Self.conflictingMethod(in: capabilities)
     precondition(conflict == nil, "Bridge handler method is initialize or registered twice: \(conflict ?? "")")
     let initialize = BridgeHandler("initialize") { (_: InitializeParams) in
-      InitializeResult(protocol: Self.protocolVersion, capabilities: capabilities)
+      InitializeResult(protocol: Self.protocolVersion, capabilities: capabilities, tabBarHeight: initializing())
     }
     self.handlers = Dictionary(uniqueKeysWithValues: ([initialize] + handlers).map { ($0.method, $0) })
+    self.events = events
   }
 
   static func conflictingMethod(in methods: [String]) -> String? {
@@ -52,9 +59,12 @@ struct Dispatcher {
     guard
       text.utf8.count <= Self.maxMessageBytes,
       let request = try? JSONDecoder().decode(BridgeRequest.self, from: Data(text.utf8)),
-      request.jsonrpc == "2.0",
-      let id = request.id
+      request.jsonrpc == "2.0"
     else { return nil }
+    guard let id = request.id else {
+      if !request.hasId { events[request.method]?(request.params) }
+      return nil
+    }
 
     let answer = BridgeAnswer(id: id, outcome: await outcome(of: request))
     guard let data = try? JSONEncoder().encode(answer) else { return nil }

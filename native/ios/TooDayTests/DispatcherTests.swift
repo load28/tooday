@@ -90,4 +90,52 @@ struct DispatcherTests {
     #expect(await dispatcher.receive(try BridgeText.initialize(bytes: 65_537)) == nil)
     #expect(await dispatcher.receive(BridgeText.initialize(hangul: 22_000)) == nil)
   }
+
+  @Test
+  func passesAnEventWithoutAnIdToItsHandlerWithoutAnswering() async throws {
+    var heard: [JSONValue] = []
+    let dispatcher = Dispatcher(handlers: [], events: ["test.event": { heard.append($0) }])
+    let event = JSONValue.object(["jsonrpc": .string("2.0"), "method": .string("test.event"), "params": .object(["a": .number(1)])])
+    #expect(try await dispatcher.answer(to: event) == nil)
+    #expect(heard == [.object(["a": .number(1)])])
+  }
+
+  @Test(arguments: [
+    #"{"jsonrpc":"2.0","id":null,"method":"test.event","params":{}}"#,
+    #"{"jsonrpc":"2.0","id":1,"method":"test.event","params":{}}"#,
+    #"{"jsonrpc":"1.0","method":"test.event","params":{}}"#,
+    #"{"jsonrpc":"2.0","method":"future.event","params":{}}"#,
+  ])
+  func doesNotRunAnEventHandlerForWhatIsNotThatEvent(text: String) async {
+    var heard = 0
+    let dispatcher = Dispatcher(handlers: [], events: ["test.event": { _ in heard += 1 }])
+    #expect(await dispatcher.receive(text) == nil)
+    #expect(heard == 0)
+  }
+
+  @Test
+  func answersAnEventNameSentWithAnIdAsAnUnknownMethod() async throws {
+    var heard = 0
+    let dispatcher = Dispatcher(handlers: [], events: ["test.event": { _ in heard += 1 }])
+    let answer = try await dispatcher.answer(to: Self.request("test.event"))
+    #expect(answer?.object?["error"]?.object?["code"] == .number(-32601))
+    #expect(heard == 0)
+  }
+
+  @Test
+  func addsTheTabBarHeightToEachInitializeAnswerOnlyWhenThereIsOne() async throws {
+    var height: Double?
+    var initializations = 0
+    let dispatcher = Dispatcher(handlers: []) {
+      initializations += 1
+      return height
+    }
+    let without = try await #require(dispatcher.answer(to: Self.initialize))
+    #expect(without.object?["result"] == .object(["protocol": .number(1), "capabilities": .array([])]))
+
+    height = 49
+    let with = try await #require(dispatcher.answer(to: Self.initialize))
+    #expect(with.object?["result"]?.object?["tabBarHeight"] == .number(49))
+    #expect(initializations == 2)
+  }
 }

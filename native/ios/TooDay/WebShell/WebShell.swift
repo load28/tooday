@@ -3,12 +3,32 @@ import WebKit
 @MainActor
 final class WebShell: NSObject, WKNavigationDelegate {
   let webView: WKWebView
+  let chrome: WebChromeModel
+  var tabBarHeight: Double? {
+    get { heights.value }
+    set { heights.value = newValue }
+  }
+  private let heights: TabBarHeightBox
+  private let transport: WebViewTransport
   private let webOrigin: WebOrigin
   private let policy: LinkPolicy
   private let openExternally: (URL) -> Void
 
   init(webOrigin: WebOrigin, openExternally: @escaping (URL) -> Void, handlers: [BridgeHandler]) {
-    let transport = WebViewTransport(webOrigin: webOrigin, dispatcher: Dispatcher(handlers: handlers))
+    let chrome = WebChromeModel()
+    let heights = TabBarHeightBox()
+    let dispatcher = Dispatcher(
+      handlers: handlers,
+      events: [
+        "initialized": { _ in chrome.webInitialized() },
+        "chrome.changed": { chrome.receive($0) },
+      ],
+      initializing: {
+        chrome.documentStarted()
+        return heights.value
+      }
+    )
+    let transport = WebViewTransport(webOrigin: webOrigin, dispatcher: dispatcher)
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
     configuration.userContentController.add(transport, contentWorld: .page, name: WebViewTransport.name)
@@ -19,11 +39,19 @@ final class WebShell: NSObject, WKNavigationDelegate {
       webView.isInspectable = true
     #endif
 
+    self.chrome = chrome
+    self.heights = heights
+    self.transport = transport
     self.webOrigin = webOrigin
     policy = LinkPolicy(webOrigin: webOrigin)
     self.openExternally = openExternally
     super.init()
     webView.navigationDelegate = self
+  }
+
+  func notify(_ method: String, params: some Encodable) async {
+    guard chrome.ready else { return }
+    await transport.notify(method, params: params)
   }
 
   func start() {
@@ -52,6 +80,10 @@ final class WebShell: NSObject, WKNavigationDelegate {
       decisionHandler(.cancel)
     }
   }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    chrome.documentStarted()
+  }
 }
 
 extension LinkFrame {
@@ -63,4 +95,9 @@ extension LinkFrame {
     }
     self = target.isMainFrame ? .main : .sub
   }
+}
+
+@MainActor
+private final class TabBarHeightBox {
+  var value: Double?
 }
