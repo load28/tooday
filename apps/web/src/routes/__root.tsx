@@ -66,13 +66,9 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
 
 function RootComponent() {
   const { locale } = Route.useLoaderData();
-  const { auth, nativeConnection } = Route.useRouteContext();
+  const { auth, announceNativeReady } = Route.useRouteContext();
   const dictionary = getDictionary(locale);
-  useEffect(() => {
-    void nativeConnection.then((connection) => {
-      if (connection.kind === 'app') connection.bridge.notify('initialized', {});
-    });
-  }, [nativeConnection]);
+  useEffect(() => announceNativeReady(), [announceNativeReady]);
   return (
     <I18nProvider value={{ locale, dictionary }}>
       <AuthServerCacheProvider cache={auth}>

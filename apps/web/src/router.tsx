@@ -1,5 +1,5 @@
-import { createRouter as createTanStackRouter } from '@tanstack/react-router';
-import { APP_ERROR_CODES } from '@tooday/shared';
+import { type AnyRouter, createRouter as createTanStackRouter } from '@tanstack/react-router';
+import { APP_ERROR_CODES, drawsNativeTabs } from '@tooday/shared';
 import * as v from 'valibot';
 import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
@@ -9,6 +9,7 @@ import { type NativeConnection, startNativeConnection } from '@/app/native-bridg
 import { endAppSession } from '@/app/native-bridge/session-end';
 import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
+import { createNativeReady, handleNativeBack, type NativeChromeSource } from '@/app/native-chrome';
 import { connectNativeTabs } from '@/app/native-tabs';
 import { reopenPage } from '@/app/reopen-page';
 import { receivesSessionCookies } from '@/app/ssr-headers';
@@ -19,11 +20,12 @@ import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { taskHydrationSchema } from '@/entities/task/hydration';
 import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import type { OpenAccountScreen } from '@/features/auth/settings-security-section';
-import { tabDestination } from '@/routes/_app/_tabs/-tabs';
+import { activeTab, tabDestination } from '@/routes/_app/_tabs/-tabs';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
 import { parseOutput } from '@/shared/parse-output';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
+import { closeTopSheet, isAnySheetOpen, subscribeOpenSheets } from '@/shared/ui/open-sheets';
 
 const hydrationSchema = v.object({ taskData: v.nullable(taskHydrationSchema), auth: authHydrationSchema });
 
@@ -55,6 +57,26 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
   });
 }
 
+export function nativeChromeSource(router: AnyRouter, userAgent: string): NativeChromeSource {
+  const drawsTabs = drawsNativeTabs(userAgent);
+  return {
+    current: () => {
+      const inTabs = router.state.matches.some((match) => match.routeId === '/_app/_tabs');
+      return {
+        tab: inTabs && drawsTabs ? activeTab(router.state.location.pathname) : null,
+        sheetOpen: isAnySheetOpen(),
+        canGoBack: router.history.canGoBack(),
+      };
+    },
+    subscribe: (onChange) => {
+      const stops = [router.subscribe('onResolved', onChange), subscribeOpenSheets(onChange)];
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
+  };
+}
+
 export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
@@ -69,7 +91,13 @@ export function getRouter() {
       },
       connection.tabBarHeight,
     );
+    handleNativeBack(connection.bridge, {
+      closeTopSheet,
+      canGoBack: () => router.history.canGoBack(),
+      goBack: () => router.history.back(),
+    });
   });
+  const announceNativeReady = createNativeReady(nativeConnection, () => nativeChromeSource(router, navigator.userAgent));
   let handedOver: SessionReconnect | undefined;
   function reconnectSession(): Promise<SessionReconnect> {
     const answer = handedOver;
@@ -198,6 +226,7 @@ export function getRouter() {
       nativeConnection,
       reconnectSession,
       openAccountScreen,
+      announceNativeReady,
     },
     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
     hydrate: async (state) => {

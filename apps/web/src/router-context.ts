@@ -13,4 +13,5 @@ export interface RouterAppContext {
   nativeConnection: Promise<NativeConnection>;
   reconnectSession(): Promise<SessionReconnect>;
   openAccountScreen: OpenAccountScreen;
+  announceNativeReady(): void;
 }
