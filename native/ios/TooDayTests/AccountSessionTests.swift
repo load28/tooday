@@ -14,6 +14,7 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
   private var gates: [CheckedContinuation<Void, Never>] = []
   var holdRefresh = false
   var holdLogout = false
+  var firstRefreshDelay: Duration?
   var onRefresh: (@Sendable (Int) -> Void)?
   var onLogout: (@Sendable () -> Void)?
   private var logoutGates: [CheckedContinuation<Void, Never>] = []
@@ -22,6 +23,14 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
   var tickets: [String] { lock.withLock { _tickets } }
   var logouts: [(String, String)] { lock.withLock { _logouts } }
   var waiting: Int { lock.withLock { gates.count } }
+
+  func releaseLogouts() {
+    let held = lock.withLock {
+      defer { logoutGates.removeAll() }
+      return logoutGates
+    }
+    held.forEach { $0.resume() }
+  }
 
   func release() {
     let held = lock.withLock {
@@ -39,6 +48,7 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
       return _refreshes.count
     }
     onRefresh?(count)
+    if count == 1, let firstRefreshDelay { try? await Task.sleep(for: firstRefreshDelay) }
     if holdRefresh { await withCheckedContinuation { gate in lock.withLock { gates.append(gate) } } }
     return lock.withLock { refreshAnswers.isEmpty ? .unavailable : refreshAnswers.removeFirst() }
   }
@@ -132,6 +142,17 @@ struct AccountSessionTests {
     #expect(try vault.tokens() == new)
   }
 
+  @Test func theSupersededWindowStartsAtTheFirstConflict() async throws {
+    try vault.save(old)
+    api.refreshAnswers = Array(repeating: .superseded, count: 100)
+    api.firstRefreshDelay = .seconds(2)
+    let session = AccountSession(api: api, vault: vault, newRefreshKey: { "key" }, jitter: { 0.5 })
+    let clock = ContinuousClock()
+    let started = clock.now
+    #expect(await session.renew() == .unavailable)
+    #expect(clock.now - started >= .seconds(6))
+  }
+
   @Test func aSupersededRenewalGivesUpAfterTheWindowWithJitteredPauses() async throws {
     try vault.save(old)
     api.refreshAnswers = Array(repeating: .superseded, count: 100)
@@ -213,13 +234,16 @@ struct AccountSessionTests {
     #expect(api.logouts.map(\.1) == ["r1"])
   }
 
-  @Test func signOutDoesNotWaitForTheRevocation() async throws {
+  @Test(.timeLimit(.minutes(1)))
+  func signOutDoesNotWaitForTheRevocation() async throws {
     try vault.save(old)
     api.holdLogout = true
     let session = session()
     await session.signOut()
     #expect(store.items.isEmpty)
     #expect(await session.isSignedIn == false)
+    try await waitFor { api.logouts.count == 1 }
+    api.releaseLogouts()
   }
 
   @Test func signingOutDuringARenewalKeepsTheVaultEmpty() async throws {
