@@ -7,16 +7,17 @@ final class WebSessionOpener: NSObject, WKNavigationDelegate {
 
   private let target: URL
   var targetURL: URL { target }
-  private let dataStore: WKWebsiteDataStore
-  private let timeout: Duration
+  let dataStore: WKWebsiteDataStore
+  var timeout: Duration
   private var webView: WKWebView?
   private var waiting: CheckedContinuation<Bool, Never>?
   private var accepted = false
+  private var attempt = 0
   private var requested = false
 
   init?(bffOrigin: URL, dataStore: WKWebsiteDataStore = .default(), timeout: Duration = .seconds(10)) {
-    guard var parts = URLComponents(url: bffOrigin, resolvingAgainstBaseURL: false) else { return nil }
-    parts.path = Self.path
+    guard var parts = URLComponents(url: bffOrigin.appending(path: "auth/web-session"), resolvingAgainstBaseURL: false)
+    else { return nil }
     parts.query = nil
     parts.fragment = nil
     guard let target = parts.url else { return nil }
@@ -36,10 +37,17 @@ final class WebSessionOpener: NSObject, WKNavigationDelegate {
     requested = false
     var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
     request.setValue(ticket, forHTTPHeaderField: Self.ticketHeader)
+    attempt += 1
+    let current = attempt
     let timeout = self.timeout
     let deadline = Task { [weak self] in
-      try? await Task.sleep(for: timeout)
-      self?.finish()
+      do {
+        try await Task.sleep(for: timeout)
+      } catch {
+        return
+      }
+      guard let self, self.attempt == current else { return }
+      self.finish()
     }
     let opened = await withCheckedContinuation { continuation in
       waiting = continuation

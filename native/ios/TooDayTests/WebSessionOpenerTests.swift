@@ -9,7 +9,7 @@ extension WebKitTests {
   struct WebSessionOpenerTests {
     let ticket = String(repeating: "ab", count: 32)
 
-    private func serve(_ respond: @escaping @Sendable (LocalHTTPServer.Request) -> LocalHTTPServer.Reply) async throws
+    private func serve(_ respond: @escaping @Sendable (LocalHTTPServer.Request) -> LocalHTTPServer.Reply?) async throws
       -> (LocalHTTPServer, URL)
     {
       let server = try LocalHTTPServer(respond: respond)
@@ -62,10 +62,50 @@ extension WebKitTests {
       #expect(await opener.open(ticket: ticket) == false)
     }
 
-    @Test func opensTheSessionPathOnTheOriginOnly() throws {
-      let origin = try #require(URL(string: "https://bff.example.com/some/path?x=1#y"))
-      let opener = try #require(WebSessionOpener(bffOrigin: origin, dataStore: .nonPersistent()))
-      #expect(opener.targetURL.absoluteString == "https://bff.example.com/auth/web-session")
+    @Test(arguments: [
+      ("https://bff.example.com", "https://bff.example.com/auth/web-session"),
+      ("https://bff.example.com/api?x=1#y", "https://bff.example.com/api/auth/web-session"),
+    ])
+    func opensTheSessionPathUnderTheBffLikeTheApiClient(origin: String, expected: String) throws {
+      let url = try #require(URL(string: origin))
+      let opener = try #require(WebSessionOpener(bffOrigin: url, dataStore: .nonPersistent()))
+      #expect(opener.targetURL.absoluteString == expected)
+    }
+
+    @Test func usesTheSharedPersistentCookieStoreByDefault() throws {
+      let url = try #require(URL(string: "https://bff.example.com"))
+      let opener = try #require(WebSessionOpener(bffOrigin: url))
+      #expect(opener.dataStore.isPersistent)
+      #expect(opener.dataStore === WKWebsiteDataStore.default())
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func givesUpWhenTheServerNeverAnswers() async throws {
+      let (server, origin) = try await serve { _ in nil }
+      defer { server.stop() }
+      let opener = try #require(WebSessionOpener(bffOrigin: origin, dataStore: .nonPersistent(), timeout: .seconds(1)))
+      let clock = ContinuousClock()
+      let started = clock.now
+      #expect(await opener.open(ticket: ticket) == false)
+      #expect(clock.now - started < .seconds(5))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEarlierOpensTimeoutDoesNotEndTheNextOpen() async throws {
+      let answered = Flag()
+      let (server, origin) = try await serve { _ in
+        if answered.value { return nil }
+        answered.set(true)
+        return .init(status: 401)
+      }
+      defer { server.stop() }
+      let opener = try #require(WebSessionOpener(bffOrigin: origin, dataStore: .nonPersistent(), timeout: .seconds(1)))
+      #expect(await opener.open(ticket: ticket) == false)
+      opener.timeout = .seconds(20)
+      let second = Task { await opener.open(ticket: ticket) }
+      try await Task.sleep(for: .seconds(2))
+      server.answerHeld(with: .init(status: 200))
+      #expect(await second.value)
     }
   }
 }

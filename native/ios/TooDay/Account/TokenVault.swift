@@ -5,7 +5,7 @@ struct AppTokens: Codable, Equatable {
   let refreshToken: String
 }
 
-final class TokenVault {
+final class TokenVault: @unchecked Sendable {
   static let tokensKey = "app-tokens"
   static let refreshKeyKey = "pending-refresh-key"
   static let installedMarker = "tooday.account.installed"
