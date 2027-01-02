@@ -3,7 +3,6 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { User } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NativeConnection } from '@/app/native-bridge/connection';
 import { createNativeBridge } from '@/app/native-bridge/protocol';
 import { fakeTransport } from '@/app/native-bridge/transport.fixture';
 import { connectNativeTabs, DEFAULT_NATIVE_TAB_BAR_HEIGHT, resetNativeTabBarHeight } from '@/app/native-tabs';
@@ -31,7 +30,7 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((run) => run()));
 });
 
-function openToday(userAgent: string, nativeConnection: NativeConnection = { kind: 'browser' }) {
+function openToday(userAgent: string, announceNativeReady = () => {}) {
   request.userAgent = userAgent;
   const unused = () => Promise.reject(new Error('쓰지 않는 요청'));
   const { transport } = createOnlineOnlyTransport();
@@ -59,8 +58,9 @@ function openToday(userAgent: string, nativeConnection: NativeConnection = { kin
       prefetchSignedInCode: () => {},
       loadSignedInCode: async () => {},
       endSession: () => auth.clear(),
-      nativeConnection: Promise.resolve(nativeConnection),
+      nativeConnection: Promise.resolve({ kind: 'browser' } as const),
       openAccountScreen: async () => 'not-in-app' as const,
+      announceNativeReady,
       reconnectSession: async () => 'not-in-app' as const,
     },
   });
@@ -94,19 +94,16 @@ describe('앱이 탭바를 그릴 때의 빈칸 (T475)', () => {
   });
 });
 
-describe('웹이 준비됐다는 알림 (T475)', () => {
-  it('앱과 이어졌으면 화면을 그린 뒤 initialized를 한 번 보내고, 다시 그려도 더 보내지 않는다', async () => {
-    const fake = fakeTransport();
-    const bridge = createNativeBridge(fake.transport);
-    const router = openToday('Mozilla/5.0 TooDayTabs/1', { kind: 'app', capabilities: new Set(), bridge });
-    const sent = () => fake.sent.map((text) => JSON.parse(text));
-    const initialized = [{ jsonrpc: '2.0', method: 'initialized', params: {} }];
+describe('웹이 준비됐다는 알림 (T476)', () => {
+  it('화면을 그린 뒤 앱에 준비됐다고 한 번 알린다', async () => {
+    const announceNativeReady = vi.fn();
+    const router = openToday('Mozilla/5.0 TooDayTabs/1', announceNativeReady);
 
     await screen.findByTestId('native-tab-bar-space');
-    await waitFor(() => expect(sent()).toEqual(initialized));
+    expect(announceNativeReady).toHaveBeenCalledTimes(1);
 
     await act(() => router.invalidate());
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(sent()).toEqual(initialized);
+    expect(announceNativeReady).toHaveBeenCalledTimes(1);
   });
 });

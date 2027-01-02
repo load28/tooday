@@ -6,6 +6,7 @@ import { IOS_NATIVE_EVENT } from '@/app/native-bridge/transport';
 import { currentNativeTabBarHeight, resetNativeTabBarHeight } from '@/app/native-tabs';
 import { announceCookiesChanged } from '@/app/session-cookies';
 import { getRouter } from '@/router';
+import { registerOpenSheet } from '@/shared/ui/open-sheets';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 vi.mock('@/app/import-or-reload', { spy: true });
@@ -203,6 +204,33 @@ it('연결 답에 실린 첫 탭바 높이를 빈칸에 쓴다 (T475)', async ()
 
   expect(currentNativeTabBarHeight()).toBe(83);
   resetNativeTabBarHeight();
+});
+
+it('앱의 뒤로 가기는 열린 시트를 먼저 닫고, 없으면 돌아갈 화면으로 간다 (T476)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+  const router = getRouter();
+  const history = { canGoBack: vi.fn(() => true), back: vi.fn() };
+  Object.assign(router, { history });
+  const { id } = JSON.parse(postMessage.mock.calls[0]?.[0] ?? '');
+  const send = (message: unknown) => host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify(message) }));
+  send({ jsonrpc: '2.0', id, result: { protocol: 1, capabilities: [] } });
+  await router.options.context.nativeConnection;
+  await Promise.resolve();
+  const closeSheet = vi.fn();
+  const unregister = registerOpenSheet(closeSheet);
+
+  send({ jsonrpc: '2.0', method: 'back.pressed', params: {} });
+  expect(closeSheet).toHaveBeenCalledOnce();
+  expect(history.back).not.toHaveBeenCalled();
+
+  unregister();
+  send({ jsonrpc: '2.0', method: 'back.pressed', params: {} });
+  expect(history.back).toHaveBeenCalledOnce();
 });
 
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {

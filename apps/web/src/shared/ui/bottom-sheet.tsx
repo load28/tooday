@@ -1,7 +1,8 @@
 import { Dialog } from '@ark-ui/react/dialog';
 import { Portal } from '@ark-ui/react/portal';
 import * as stylex from '@stylexjs/stylex';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
+import { registerOpenSheet } from '@/shared/ui/open-sheets';
 import { Stack } from '@/shared/ui/stack';
 import { Text } from '@/shared/ui/text';
 import type { FlexSx, TextSx } from '@/styles/sx';
@@ -70,6 +71,9 @@ type BottomSheetSlotProps<Sx> = {
 };
 
 function BottomSheetRoot({ open, onClose, ariaLabel, children }: BottomSheetProps) {
+  const latestClose = useRef(onClose);
+  latestClose.current = onClose;
+  useEffect(() => (open ? registerOpenSheet(() => latestClose.current()) : undefined), [open]);
   return (
     <Dialog.Root
       open={open}

@@ -101,6 +101,7 @@ async function openDetail() {
       endSession: () => auth.clear(),
       nativeConnection: Promise.resolve({ kind: 'browser' } as const),
       openAccountScreen: async () => 'not-in-app' as const,
+      announceNativeReady: () => {},
       reconnectSession: async () => 'not-in-app' as const,
     },
   });
