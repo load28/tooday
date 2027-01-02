@@ -42,4 +42,4 @@ disallowedTools: Agent
    충돌이 있으면 머지하지 않고 그 이유를 돌려준다.
 3. `gh pr merge <번호> --squash --subject "<제목> (T###)" --body "<본문>"`로 머지한다. 본문은 한국어 "한다"체로 짧게,
    AI attribution 줄은 넣지 않는다.
-4. 돌려줄 것: 머지 해시, main CI 결과.
+4. 돌려줄 것: 머지 해시, 보고할 때의 main CI 상태. main CI가 끝나기를 기다리지 않는다. 결과는 코디네이터가 묶음의 마지막 머지 뒤에 본다.
