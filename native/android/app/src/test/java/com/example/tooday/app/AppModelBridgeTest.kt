@@ -44,6 +44,10 @@ class AppModelBridgeTest {
             renewals += 1
             return renewal
         }
+
+        var tooOld = false
+
+        override fun isTooOld() = tooOld
     }
 
     private val account = Account()
