@@ -4,7 +4,7 @@ import Testing
 
 @testable import TooDay
 
-final class MemoryStore: SecureStore {
+final class MemoryStore: SecureStore, @unchecked Sendable {
   var items: [String: Data] = [:]
   func read(_ key: String) throws -> Data? { items[key] }
   func write(_ data: Data, for key: String) throws { items[key] = data }
