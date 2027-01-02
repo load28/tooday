@@ -1,6 +1,7 @@
 package com.example.tooday.app
 
 import android.content.Context
+import android.webkit.CookieManager
 import com.example.tooday.account.AccountApi
 import com.example.tooday.account.AccountSession
 import com.example.tooday.account.KeystoreCipher
@@ -16,8 +17,13 @@ import java.util.concurrent.Executors
 class AppGraph private constructor(context: Context, bffOrigin: String) {
     val worker: ExecutorService = Executors.newSingleThreadExecutor()
     val ender: ExecutorService = Executors.newSingleThreadExecutor()
+    val cookieWriter: ExecutorService = Executors.newSingleThreadExecutor()
     val session = AccountSession(AccountApi(bffOrigin, UrlConnectionHttpClient()), TokenVault(KeystoreCipher(), accountDirectory(context)))
-    private val opener = WebSessionOpener(context, bffOrigin)
+    private val opener = WebSessionOpener(context, bffOrigin, writeCookies = ::writeCookies)
+
+    fun writeCookies() {
+        cookieWriter.execute { CookieManager.getInstance().flush() }
+    }
 
     val account = object : AppAccount {
         override fun isSignedIn() = session.isSignedIn
