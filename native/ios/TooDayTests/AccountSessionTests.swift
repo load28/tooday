@@ -496,6 +496,21 @@ struct AccountActionTests {
     #expect(try vault.tokens() == renewed)
   }
 
+  @Test func aSignInDuringTheFirstRequestSkipsTheRenewal() async throws {
+    try vault.save(old)
+    api.holdChange = true
+    api.changeAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    api.loginResult = .success(AppTokens(accessToken: "b1", refreshToken: "s1"))
+    let session = session()
+    let changing = Task { try await session.changePassword(current: "old-pass", new: "new-pass-1") }
+    try await waitFor { api.changeWaiting == 1 }
+    try await session.signIn(email: "other@example.com", password: "p")
+    api.releaseChanges()
+    await #expect(throws: AccountActionError.signedOut) { try await changing.value }
+    #expect(api.refreshes.isEmpty)
+    #expect(try vault.tokens() == AppTokens(accessToken: "b1", refreshToken: "s1"))
+  }
+
   @Test func aSignInDuringTheRenewalStopsTheRetry() async throws {
     try vault.save(old)
     api.holdRefresh = true
