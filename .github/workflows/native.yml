@@ -26,4 +26,4 @@ jobs:
         run: xcodebuild -version
 
       - name: Test
-        run: xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-

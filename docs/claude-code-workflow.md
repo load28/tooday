@@ -107,8 +107,8 @@ main에 머지된 뒤와 수동 실행(`workflow_dispatch`) 때 돈다([T427](ta
 - 로컬 검사: `bun run check`, `bun run typecheck`, `bun run lint:deps`, `bun run test`(DB가 있는 테스트는
   `PG_TEST_URL`·`REDIS_TEST_URL`을 명령 앞에), 바꾼 곳의 `scripts` 테스트(`bun test ./scripts/…`).
   iOS나 브리지 계약(`packages/shared/src/native-bridge*`)을 바꾸면 시뮬레이터 테스트
-  (`xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGN_IDENTITY=-`, macOS 27에서는 Xcode 27 이상), Android를 바꾸면 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`와
-  에뮬레이터 테스트를 돌린다.
+  (`xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-`, macOS 27에서는 Xcode 27 이상), Android를 바꾸면 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`와
+  에뮬레이터 테스트(`./gradlew connectedDebugAndroidTest`, 에뮬레이터를 켠 뒤)를 돌린다.
 - 로컬에서 검사할 수 없는 곳(`deploy/**`, `.github/**`, `scripts/ci/**`, Dockerfile — kustomize·helm·terraform·Docker 빌드가
   필요하다)을 바꾼 PR은 머지 전에 `gh workflow run <워크플로> --ref <브랜치>`로 돌려 초록을 본다. `scripts/ci/**`·`deploy/**`·
   Dockerfile이면 `test.yml`, 워크플로 파일이면 그 파일이다. 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 브랜치에서

@@ -313,7 +313,7 @@ GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 
 
 ### 앱이 토큰을 지키는 법
 
-- iOS는 Keychain의 [`AfterFirstUnlockThisDeviceOnly`](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)에 둔다. 백그라운드에서 읽을 수 있고 다른 기기로 옮겨 가지 않는다.
+- iOS는 Keychain의 [`AfterFirstUnlockThisDeviceOnly`](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)에 둔다. 백그라운드에서 읽을 수 있고 다른 기기로 옮겨 가지 않는다. 만들었다([T436](tasks/T436-ios-token-vault.md)).
 - Android는 [Keystore](https://developer.android.com/privacy-and-security/keystore)의 키로 암호화해 앱 저장소에 두고 백업에서 뺀다. `EncryptedSharedPreferences`는 쓰지 않는다. [사용 중단됐다](https://developer.android.com/reference/androidx/security/crypto/EncryptedSharedPreferences).
 - 갱신은 한 번에 하나만 보낸다. 갱신 키를 먼저 적고 보내는 [인증 문서의 규칙](authentication-architecture.md#갱신-키--답을-잃은-갱신의-재시도-t267)을 따른다.
 - 앞으로 나올 때마다 액세스 토큰이 끝났으면 갱신한다. 하지 않으면 웹만 쓰는 동안 앱 세션이 14일 뒤에 끝난다.
