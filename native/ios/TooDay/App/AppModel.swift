@@ -56,6 +56,7 @@ final class AppModel: ObservableObject {
     didSet {
       if blocked, screen != .updateRequired { screen = .updateRequired }
       if screen != .web, accountAnswer != nil { finishAccount(.cancelled) }
+      if screen == .web || screen == .openingWeb, oldValue != screen { webOpens += 1 }
     }
   }
   private var blocked = false
@@ -71,6 +72,8 @@ final class AppModel: ObservableObject {
   private(set) var changePassword: ChangePasswordModel?
   private(set) var deleteAccount: DeleteAccountModel?
   private var accountAnswer: CheckedContinuation<AccountOutcome, Never>?
+  private var accountRun = 0
+  private var webOpens = 0
 
   init(account: Account, now: @escaping () -> Date = Date.init) {
     self.account = account
@@ -119,6 +122,7 @@ final class AppModel: ObservableObject {
     case .changePassword: changePassword = ChangePasswordModel(change: account.changePassword)
     case .deleteAccount: deleteAccount = DeleteAccountModel(delete: account.deleteAccount)
     }
+    accountRun += 1
     accountScreen = screen
     return await withCheckedContinuation { accountAnswer = $0 }
   }
@@ -130,17 +134,21 @@ final class AppModel: ObservableObject {
 
   func submitChangePassword() async {
     guard accountScreen == .changePassword, !accountBusy, let form = changePassword else { return }
+    let run = accountRun
     accountBusy = true
-    defer { accountBusy = false }
-    switch await form.submit() {
+    let result = await form.submit()
+    guard run == accountRun else { return }
+    switch result {
     case .stay:
-      return
+      accountBusy = false
     case .signedOut:
       finishAccount(.cancelled)
       screen = .signIn
     case .done:
-      guard screen == .web else { return }
-      switch await account.webTicket() {
+      guard screen == .web else { return finishAccount(.cancelled) }
+      let ticket = await account.webTicket()
+      guard run == accountRun else { return }
+      switch ticket {
       case .signedOut:
         finishAccount(.cancelled)
         screen = .signIn
@@ -148,7 +156,9 @@ final class AppModel: ObservableObject {
       case .unavailable:
         break
       case .ticket(let ticket):
-        if await account.openWebSession(ticket) { lastRenewal = now() }
+        let opened = await account.openWebSession(ticket)
+        guard run == accountRun else { return }
+        if opened { lastRenewal = now() }
       }
       finishAccount(.completed)
     }
@@ -156,16 +166,23 @@ final class AppModel: ObservableObject {
 
   func submitDeleteAccount() async {
     guard accountScreen == .deleteAccount, !accountBusy, let form = deleteAccount else { return }
+    let run = accountRun
+    let opens = webOpens
     accountBusy = true
-    defer { accountBusy = false }
-    switch await form.submit() {
-    case .stay:
+    let result = await form.submit()
+    guard run == accountRun else {
+      if result == .done, webOpens == opens { await account.clearWebData() }
       return
+    }
+    switch result {
+    case .stay:
+      accountBusy = false
     case .signedOut:
       finishAccount(.cancelled)
       screen = .signIn
     case .done:
       await account.clearWebData()
+      guard run == accountRun else { return }
       finishAccount(.completed)
       lastRenewal = nil
       screen = .signIn
@@ -173,6 +190,8 @@ final class AppModel: ObservableObject {
   }
 
   private func finishAccount(_ outcome: AccountOutcome) {
+    accountRun += 1
+    accountBusy = false
     accountScreen = nil
     changePassword = nil
     deleteAccount = nil

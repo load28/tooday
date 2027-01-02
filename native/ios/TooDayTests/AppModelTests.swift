@@ -33,6 +33,10 @@ struct AppModelTests {
     var deletions: [String] = []
     var deleteError: Error?
     var webDataCleared = 0
+    var holdAction = false
+    var actionGate: CheckedContinuation<Void, Never>?
+    var holdClear = false
+    var clearGate: CheckedContinuation<Void, Never>?
   }
 
   let probe: Probe
@@ -72,13 +76,18 @@ struct AppModelTests {
         isTooOld: { probe.tooOld },
         changePassword: { current, new in
           probe.changes.append([current, new])
+          if probe.holdAction { await withCheckedContinuation { probe.actionGate = $0 } }
           if let error = probe.changeError { throw error }
         },
         deleteAccount: { password in
           probe.deletions.append(password)
+          if probe.holdAction { await withCheckedContinuation { probe.actionGate = $0 } }
           if let error = probe.deleteError { throw error }
         },
-        clearWebData: { probe.webDataCleared += 1 }
+        clearWebData: {
+          if probe.holdClear { await withCheckedContinuation { probe.clearGate = $0 } }
+          probe.webDataCleared += 1
+        }
       ), now: now)
     made = model
     return model
@@ -492,6 +501,7 @@ struct AppVersionTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct AppModelAccountTests {
   let probe = AppModelTests.Probe()
 
@@ -626,6 +636,187 @@ struct AppModelAccountTests {
     #expect(!model.accountBusy)
   }
 
+  func heldThenSignedInAgain(_ screen: AppModel.AccountScreen) async throws -> (AppModel, Task<Void, Never>) {
+    let model = await onWeb()
+    probe.holdAction = true
+    let answer = try await opened(model, screen)
+    let submitting = Task {
+      switch screen {
+      case .changePassword:
+        model.changePassword?.current = "old-pass"
+        model.changePassword?.new = "new-pass-1"
+        await model.submitChangePassword()
+      case .deleteAccount:
+        model.deleteAccount?.proceed()
+        model.deleteAccount?.password = "pass"
+        await model.submitDeleteAccount()
+      }
+    }
+    try await waitUntil { probe.actionGate != nil }
+    await model.endSession()
+    #expect(try await answer.value == .cancelled)
+    await model.signedIn()
+    #expect(model.screen == .web)
+    return (model, submitting)
+  }
+
+  @Test func aChangeThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() async throws {
+    let (model, submitting) = try await heldThenSignedInAgain(.changePassword)
+    let opens = probe.opens
+    let reopened = try await opened(model, .deleteAccount)
+    #expect(!model.accountBusy)
+    probe.actionGate?.resume()
+    await submitting.value
+    #expect(model.screen == .web)
+    #expect(probe.opens == opens)
+    #expect(model.accountScreen == .deleteAccount)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
+  @Test func aDeletionThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() async throws {
+    let (model, submitting) = try await heldThenSignedInAgain(.deleteAccount)
+    probe.actionGate?.resume()
+    await submitting.value
+    #expect(model.screen == .web)
+    #expect(probe.webDataCleared == 0)
+  }
+
+  @Test func aDeletionThatEndsAfterTheSessionEndedStillClearsTheWebData() async throws {
+    let model = await onWeb()
+    probe.holdAction = true
+    let answer = try await opened(model, .deleteAccount)
+    model.deleteAccount?.proceed()
+    model.deleteAccount?.password = "pass"
+    let submitting = Task { await model.submitDeleteAccount() }
+    try await waitUntil { probe.actionGate != nil }
+    await model.endSession()
+    #expect(try await answer.value == .cancelled)
+    probe.actionGate?.resume()
+    await submitting.value
+    #expect(probe.webDataCleared == 1)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func aDeletionThatEndsWhileAnotherSignInOpensTheWebLeavesItsCookies() async throws {
+    let model = await onWeb()
+    probe.holdAction = true
+    let answer = try await opened(model, .deleteAccount)
+    model.deleteAccount?.proceed()
+    model.deleteAccount?.password = "pass"
+    let submitting = Task { await model.submitDeleteAccount() }
+    try await waitUntil { probe.actionGate != nil }
+    await model.endSession()
+    #expect(try await answer.value == .cancelled)
+    probe.holdTicket = true
+    let signingIn = Task { await model.signedIn() }
+    try await waitUntil { probe.ticketGate != nil }
+    #expect(model.screen == .openingWeb)
+    probe.actionGate?.resume()
+    await submitting.value
+    #expect(probe.webDataCleared == 0)
+    probe.ticketGate?.resume()
+    await signingIn.value
+    #expect(model.screen == .web)
+  }
+
+  @Test func aRejectedDeletionThatEndsAfterAnotherSignInLeavesTheNewCommandRunning() async throws {
+    probe.deleteError = AccountAPIError.rejected(status: 403, code: "INVALID_PASSWORD")
+    let (model, submitting) = try await heldThenSignedInAgain(.deleteAccount)
+    let first = probe.actionGate
+    probe.actionGate = nil
+    let reopened = try await opened(model, .deleteAccount)
+    model.deleteAccount?.proceed()
+    model.deleteAccount?.password = "other-pass"
+    let again = Task { await model.submitDeleteAccount() }
+    try await waitUntil { probe.actionGate != nil }
+    #expect(model.accountBusy)
+    first?.resume()
+    await submitting.value
+    #expect(model.accountBusy)
+    #expect(model.deleteAccount?.message == nil)
+    probe.actionGate?.resume()
+    await again.value
+    #expect(!model.accountBusy)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
+  @Test func aSignedOutTicketAfterTheChangeCancelsAndShowsTheLogin() async throws {
+    let model = await onWeb()
+    probe.ticket = .signedOut
+    let answer = try await opened(model, .changePassword)
+    model.changePassword?.current = "old-pass"
+    model.changePassword?.new = "new-pass-1"
+    await model.submitChangePassword()
+    #expect(try await answer.value == .cancelled)
+    #expect(model.screen == .signIn)
+    #expect(probe.opens.isEmpty)
+  }
+
+  @Test func aSignedOutChangeCancelsAndShowsTheLogin() async throws {
+    let model = await onWeb()
+    probe.changeError = AccountActionError.signedOut
+    let answer = try await opened(model, .changePassword)
+    model.changePassword?.current = "old-pass"
+    model.changePassword?.new = "new-pass-1"
+    await model.submitChangePassword()
+    #expect(try await answer.value == .cancelled)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func theReopenedWebSessionCountsAsARenewalUntilTheAccountIsDeleted() async throws {
+    let model = await onWeb()
+    let changed = try await opened(model, .changePassword)
+    model.changePassword?.current = "old-pass"
+    model.changePassword?.new = "new-pass-1"
+    await model.submitChangePassword()
+    #expect(try await changed.value == .completed)
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    let deleted = try await opened(model, .deleteAccount)
+    model.deleteAccount?.proceed()
+    model.deleteAccount?.password = "pass"
+    await model.submitDeleteAccount()
+    #expect(try await deleted.value == .completed)
+    await model.signedIn()
+    #expect(try await model.renewWebSession() == .renewed)
+  }
+
+  @Test func answersTheDeletionOnlyAfterTheWebDataIsGone() async throws {
+    let model = await onWeb()
+    probe.holdClear = true
+    let answer = try await opened(model, .deleteAccount)
+    model.deleteAccount?.proceed()
+    model.deleteAccount?.password = "pass"
+    let submitting = Task { await model.submitDeleteAccount() }
+    try await waitUntil { probe.clearGate != nil }
+    #expect(model.accountScreen == .deleteAccount)
+    #expect(model.screen == .web)
+    probe.clearGate?.resume()
+    await submitting.value
+    #expect(try await answer.value == .completed)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func answersAccountOpenOverTheBridge() async throws {
+    let model = await onWeb()
+    let dispatcher = Dispatcher(handlers: model.bridgeHandlers)
+    let asking = Task {
+      try await dispatcher.answer(
+        to: try JSONValue(text: BridgeText.request("account.open", id: "1", params: #"{"screen":"change-password"}"#)))
+    }
+    try await waitUntil { model.accountScreen == .changePassword }
+    model.changePassword?.current = "old-pass"
+    model.changePassword?.new = "new-pass-1"
+    await model.submitChangePassword()
+    let answer = try #require(try await asking.value)
+    #expect(try answer.object?["result"]?.text == #"{"status":"completed"}"#)
+    let unknown = try #require(
+      try await dispatcher.answer(
+        to: try JSONValue(text: BridgeText.request("account.open", id: "2", params: #"{"screen":"settings"}"#))))
+    #expect(unknown.object?["error"]?.object?["code"] == .number(-32602))
+  }
+
   @Test func theBridgeOffersAccountOpen() async throws {
     let model = await onWeb()
     #expect(model.bridgeHandlers.map(\.method).contains("account.open"))
@@ -637,7 +828,7 @@ struct AccountFormModelTests {
   @Test(arguments: [
     ("", "new-pass-1", AccountFormMessage.currentRequired),
     (String(repeating: "a", count: 1025), "new-pass-1", .passwordTooLong),
-    ("old-pass", "short", .newTooShort),
+    ("old-pass", String(repeating: "a", count: 7), .newTooShort),
     ("old-pass", String(repeating: "😀", count: 65), .newTooLong),
   ])
   func checksThePasswordsBeforeSending(current: String, new: String, message: AccountFormMessage) async {
@@ -655,6 +846,9 @@ struct AccountFormModelTests {
     let model = ChangePasswordModel { sent.append([$0, $1]) }
     model.current = " " + String(repeating: "a", count: 1023)
     model.new = String(repeating: "b", count: 128)
+    #expect(await model.submit() == .done)
+    model.current = "old-pass"
+    model.new = String(repeating: "c", count: 8)
     #expect(await model.submit() == .done)
     #expect(sent.first?.first?.utf16.count == 1024)
     #expect(model.current.isEmpty)
@@ -700,9 +894,9 @@ struct AccountFormModelTests {
     model.password = String(repeating: "a", count: 1025)
     #expect(await model.submit() == .stay)
     #expect(model.message == .passwordTooLong)
-    model.password = "pass"
+    model.password = String(repeating: "a", count: 1024)
     #expect(await model.submit() == .done)
-    #expect(sent == ["pass"])
+    #expect(sent == [String(repeating: "a", count: 1024)])
     #expect(model.message == nil)
   }
 }
