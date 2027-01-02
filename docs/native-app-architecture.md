@@ -286,7 +286,8 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 - xcconfig는 `//`를 주석으로 읽으므로 `https:/$()/app.example.com`처럼 적는다.
 - Swift 파일은 `TooDay/`나 `TooDayTests/`에 넣으면 프로젝트에 들어간다. `project.pbxproj`는 고치지 않는다.
 - 새 창은 `target="_blank"` 링크만 다룬다. `window.open`은 `WKUIDelegate`가 없어 아무 일도 하지 않는다. 지금 웹에는 둘 다 없다.
-- 테스트는 `.github/workflows/native.yml`의 `xcodebuild test`로 돌린다.
+- 테스트는 `.github/workflows/native.yml`의 `xcodebuild test`로 돌린다. Keychain을 쓰는 테스트가 있어 서명을 끄지 않고 로컬 서명(`CODE_SIGN_IDENTITY=-`)으로 빌드한다. 서명이 없으면 Keychain이 `-34018`로 거절한다.
+- 로컬에서도 같은 명령을 쓴다. macOS 27에서는 Xcode 27 이상이 필요하다. Xcode 26.6의 `xcodebuild test`는 테스트 실행기에 붙지 못한다([T419](tasks/T419-ios-web-shell.md), [T436](tasks/T436-ios-token-vault.md)).
 
 ## Android 앱 열기
 
