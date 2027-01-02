@@ -59,3 +59,14 @@ fun View.screenRect(): android.graphics.Rect {
     getLocationOnScreen(location)
     return android.graphics.Rect(location[0], location[1], location[0] + width, location[1] + height)
 }
+
+fun signInForTest() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    com.example.tooday.account.TokenVault(com.example.tooday.account.KeystoreCipher(), MainActivity.accountDirectory(context))
+        .save(com.example.tooday.account.AppTokens("test-access", "test-refresh"))
+}
+
+fun signOutForTest() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    com.example.tooday.account.TokenVault(com.example.tooday.account.KeystoreCipher(), MainActivity.accountDirectory(context)).clear()
+}

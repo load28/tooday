@@ -23,6 +23,7 @@ class ConfigurationChangeTest {
 
     @Before
     fun setUp() {
+        signInForTest()
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -31,6 +32,7 @@ class ConfigurationChangeTest {
         shell("cmd uimode night no")
         withActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         scenario.close()
+        signOutForTest()
     }
 
     private fun <T> withActivity(block: (MainActivity) -> T): T {
@@ -45,6 +47,7 @@ class ConfigurationChangeTest {
 
     private fun assertKeepsTheActivityAndTheWebView(what: String, change: (MainActivity) -> Unit, changed: (MainActivity) -> Boolean) {
         val activity = withActivity { it }
+        eventually("the web screen") { withActivity { it.window.decorView.findWebView() } != null }
         val webView = withActivity { it.window.decorView.findWebView() }
         val destroyed = AtomicInteger()
         val callbacks = object : Application.ActivityLifecycleCallbacks {
