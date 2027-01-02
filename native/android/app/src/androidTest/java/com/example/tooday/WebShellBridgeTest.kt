@@ -120,6 +120,25 @@ class WebShellBridgeTest {
     }
 
     @Test
+    fun deliversOneAnswerWhenTwoThreadsReplyOnTheSameDocument() {
+        open()
+        send("""{"jsonrpc":"2.0","id":"both","method":"session.renew","params":{}}""")
+        eventually("renew arrives") { slowReply != null }
+        val start = java.util.concurrent.CountDownLatch(1)
+        val threads = List(2) {
+            kotlin.concurrent.thread {
+                start.await()
+                slowReply!!(BridgeReply.Result(JSONObject().put("status", "renewed")))
+            }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        eventually("renew answer") { answers().contains("renewed") }
+        Thread.sleep(500)
+        assertEquals(1, org.json.JSONArray(JSONObject("{\"a\":${answers()}}").getString("a")).length())
+    }
+
+    @Test
     fun dropsALateAnswerAfterTheDocumentChanges() {
         open()
         send("""{"jsonrpc":"2.0","id":"late","method":"session.renew","params":{}}""")
