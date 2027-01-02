@@ -60,6 +60,27 @@ class DispatcherTest {
     }
 
     @Test
+    fun runsTheEventHandlerForAnExampleEventWithoutAnswering() {
+        val examples = examples().getJSONArray("webToNativeEvents")
+        val cookies = (0 until examples.length()).map { examples.getJSONObject(it) }.first { it.getString("method") == "cookies.changed" }
+        var heard = 0
+        val dispatcher = Dispatcher(emptyList(), mapOf("cookies.changed" to { heard += 1 }))
+        assertNull(answer(dispatcher, cookies.toString()))
+        assertEquals(1, heard)
+    }
+
+    @Test
+    fun ignoresUnknownEventsAndEventsWithAnId() {
+        var heard = 0
+        val dispatcher = Dispatcher(emptyList(), mapOf("cookies.changed" to { heard += 1 }))
+        assertNull(answer(dispatcher, """{"jsonrpc":"2.0","method":"future.event","params":{}}"""))
+        val answered = answer(dispatcher, """{"jsonrpc":"2.0","id":"1","method":"cookies.changed","params":{}}""")
+        assertEquals(-32601, answered!!.getJSONObject("error").getInt("code"))
+        assertNull(answer(dispatcher, """{"jsonrpc":"1.0","method":"cookies.changed","params":{}}"""))
+        assertEquals(0, heard)
+    }
+
+    @Test
     fun errorCodesMatchTheContract() {
         val errors = examples().getJSONArray("errors")
         assertEquals(6, errors.length())

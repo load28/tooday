@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -24,7 +25,7 @@ class WebShell(
     private val openExternally: (Uri) -> Unit,
 ) {
     private val policy = LinkPolicy(webOrigin)
-    private val dispatcher = Dispatcher(handlers)
+    private val dispatcher = Dispatcher(handlers, mapOf(COOKIES_CHANGED to { CookieManager.getInstance().flush() }))
     private val main = Handler(Looper.getMainLooper())
 
     init {
@@ -50,6 +51,7 @@ class WebShell(
 
     companion object {
         const val BRIDGE_NAME = "tooday"
+        const val COOKIES_CHANGED = "cookies.changed"
     }
 
     fun start() {
