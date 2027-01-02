@@ -108,6 +108,7 @@ final class AppModel: ObservableObject {
       return
     }
     screen = await account.isSignedIn() ? .web : .signIn
+    await cameToForeground()
   }
 
   func signedIn() async {

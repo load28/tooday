@@ -275,14 +275,41 @@ struct AppModelBridgeTests {
 struct AppModelForegroundTests {
   let probe = AppModelTests.Probe()
 
+  @Test func checksTheAppSessionRightAfterALaunchIntoTheWeb() async {
+    probe.signedIn = true
+    probe.renewal = .renewed
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    #expect(probe.renewals == 1)
+    #expect(model.screen == .web)
+  }
+
+  @Test func showsTheLoginWhenTheAppSessionEndedBeforeTheLaunch() async {
+    probe.signedIn = true
+    probe.renewal = .signedOut
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    #expect(model.screen == .signIn)
+  }
+
   @Test func renewsTheAppSessionWhenComingBackToTheWeb() async {
     probe.signedIn = true
     let model = AppModelTests(probe: probe).model()
     await model.start(protectedDataAvailable: true)
     probe.renewal = .renewed
     await model.cameToForeground()
-    #expect(probe.renewals == 1)
+    #expect(probe.renewals == 2)
     #expect(model.screen == .web)
+  }
+
+  @Test func showsTheLoginFromTheFailureScreenWhenTheAppSessionHasEnded() async {
+    probe.ticket = .unavailable
+    let model = AppModelTests(probe: probe).model()
+    await model.signedIn()
+    #expect(model.screen == .failed)
+    probe.renewal = .signedOut
+    await model.cameToForeground()
+    #expect(model.screen == .signIn)
   }
 
   @Test func showsTheLoginWhenTheAppSessionHasEnded() async {
