@@ -486,3 +486,4 @@
 | T463 | [앱 안의 웹 설정이 비밀번호 변경과 계정 삭제를 앱 화면으로 연다](T463-web-account-open.md) | 높음 | ✅ 완료 |
 | T464 | [iOS 앱 세션이 비밀번호 변경과 계정 삭제를 부른다](T464-ios-account-actions.md) | 높음 | ✅ 완료 |
 | T466 | [Android 앱 세션이 비밀번호 변경과 계정 삭제를 부른다](T466-android-account-actions.md) | 높음 | ✅ 완료 |
+| T467 | [Android 앱이 account.open으로 비밀번호 변경과 계정 삭제 화면을 연다](T467-android-account-screens.md) | 높음 | ✅ 완료 |

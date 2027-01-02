@@ -2,6 +2,7 @@ package com.example.tooday.app
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import com.example.tooday.BuildConfig
 import com.example.tooday.account.AccountApi
 import com.example.tooday.account.AccountSession
@@ -40,6 +41,18 @@ class AppGraph private constructor(context: Context, bffOrigin: String) {
         override fun renewIfExpiring(): SessionRenewal? = session.renewIfExpiring(System.currentTimeMillis())
 
         override fun isTooOld(): Boolean = AppVersion.isTooOld(BuildConfig.VERSION_NAME, api.minimumAndroidVersion())
+
+        override fun changePassword(current: String, new: String) = session.changePassword(current, new)
+
+        override fun deleteAccount(password: String) = session.deleteAccount(password)
+
+        override fun clearWebData(done: () -> Unit) {
+            WebStorage.getInstance().deleteAllData()
+            CookieManager.getInstance().removeAllCookies {
+                writeCookies()
+                done()
+            }
+        }
     }
 
     companion object {
