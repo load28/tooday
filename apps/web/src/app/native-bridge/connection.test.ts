@@ -46,6 +46,20 @@ describe('연결 (T423)', () => {
     expect(listening()).toBe(1);
   });
 
+  it('답에 실린 첫 탭바 높이를 남기고, 없으면 남기지 않는다 (T475)', async () => {
+    const withHeight = connect();
+    withHeight.reply({ result: { protocol: 1, capabilities: [], tabBarHeight: 49 } });
+    await expect(withHeight.connecting).resolves.toMatchObject({ kind: 'app', tabBarHeight: 49 });
+
+    const without = connect();
+    without.reply({ result: { protocol: 1, capabilities: [] } });
+    expect(await without.connecting).not.toHaveProperty('tabBarHeight');
+
+    const wrong = connect();
+    wrong.reply({ result: { protocol: 1, capabilities: [], tabBarHeight: -1 } });
+    await expect(wrong.connecting).resolves.toEqual({ kind: 'unknown' });
+  });
+
   it('app의 브리지로 이어서 부를 수 있다', async () => {
     const { connecting, reply, answer, requests } = connect();
     reply({ result: { protocol: 1, capabilities: ['session.renew'] } });

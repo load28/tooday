@@ -56,13 +56,29 @@ export {
 } from './insights';
 export type { LogFields, LogLevel } from './log-record';
 export { buildLogRecord, errorMessage } from './log-record';
-export type { NativeCapability, NativeMethod, NativeParams, NativeResult, WebToNativeEvent } from './native-bridge';
+export type {
+  AppTab,
+  NativeCapability,
+  NativeMethod,
+  NativeParams,
+  NativeResult,
+  NativeToWebEvent,
+  NativeToWebParams,
+  WebToNativeEvent,
+  WebToNativeParams,
+} from './native-bridge';
 export {
+  APP_TABS,
+  drawsNativeTabs,
   NATIVE_ERROR_CODES,
   NATIVE_PROTOCOL,
+  NATIVE_TABS_MARK,
+  NATIVE_TABS_VERSION,
   nativeAnswerSchema,
   nativeMethods,
   nativeRequestSchema,
+  nativeToWebEventSchema,
+  nativeToWebEvents,
   webToNativeEventSchema,
   webToNativeEvents,
 } from './native-bridge';

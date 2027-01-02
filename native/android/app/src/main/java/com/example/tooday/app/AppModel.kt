@@ -46,6 +46,7 @@ enum class AccountScreen(val wire: String) {
 enum class Renewal(val status: String) { Renewed("renewed"), SignedOut("signed-out") }
 
 const val RENEW_COOLDOWN_MILLIS = 60_000L
+const val CRASH_WINDOW_MILLIS = 60_000L
 
 class AppModel(
     private val account: AppAccount,
@@ -71,6 +72,7 @@ class AppModel(
     private var accountReply: ((String) -> Unit)? = null
     private var accountRun = 0
     private var webOpens = 0
+    private var lastCrash: Long? = null
 
     fun close() {
         finishAccount("cancelled")
@@ -129,6 +131,24 @@ class AppModel(
 
     fun retry() {
         if (!closed && screen == Screen.Failed) openWeb()
+    }
+
+    fun webCrashed() {
+        if (closed || screen != Screen.Web) return
+        val now = clock()
+        val last = lastCrash
+        if (last != null && now - last < CRASH_WINDOW_MILLIS) {
+            lastCrash = null
+            move(Screen.Failed)
+            return
+        }
+        lastCrash = now
+        if (!accountBusy) finishAccount("cancelled")
+        show(Screen.Web)
+    }
+
+    fun webFailedToLoad() {
+        if (!closed && screen == Screen.Web) move(Screen.Failed)
     }
 
     private fun openWeb() {

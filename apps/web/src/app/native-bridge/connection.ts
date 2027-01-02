@@ -5,7 +5,7 @@ import { onCookiesChanged } from '@/app/session-cookies';
 
 export type NativeConnection =
   | { kind: 'browser' }
-  | { kind: 'app'; capabilities: ReadonlySet<NativeCapability>; bridge: NativeBridge }
+  | { kind: 'app'; capabilities: ReadonlySet<NativeCapability>; bridge: NativeBridge; tabBarHeight?: number }
   | { kind: 'unknown' };
 
 function isCapability(name: string): name is NativeCapability {
@@ -20,6 +20,9 @@ export async function startNativeConnection(transport: NativeTransport | null): 
     bridge.close();
     return { kind: 'unknown' };
   }
-  onCookiesChanged(() => bridge.notify('cookies.changed'));
-  return { kind: 'app', capabilities: new Set(answer.capabilities.filter(isCapability)), bridge };
+  onCookiesChanged(() => bridge.notify('cookies.changed', {}));
+  const capabilities = new Set(answer.capabilities.filter(isCapability));
+  return answer.tabBarHeight === undefined
+    ? { kind: 'app', capabilities, bridge }
+    : { kind: 'app', capabilities, bridge, tabBarHeight: answer.tabBarHeight };
 }

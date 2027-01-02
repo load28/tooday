@@ -23,10 +23,12 @@ class MainActivityTest {
         WindowInsetsCompat.Type.displayCutout() or
         WindowInsetsCompat.Type.ime()
     private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var server: WebOriginServer
 
     @Before
     fun setUp() {
         signInForTest()
+        server = WebOriginServer()
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -34,6 +36,7 @@ class MainActivityTest {
     fun tearDown() {
         withActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         scenario.close()
+        server.close()
         signOutForTest()
     }
 

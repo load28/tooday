@@ -231,6 +231,7 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 - **숨겨도 WebView의 크기는 바꾸지 않는다.** 웹은 `_tabs`의 푸터 자리에 탭바 대신 `tabBarHeight`만큼의 빈칸을 둔다. 시트가 열리면 탭바만 아래로 내려가고 웹의 배치는 움직이지 않는다.
   `tabBarHeight`는 WebView와 겹치는 높이다. 바뀌면(화면 회전 등) `layout.changed`를 보낸다.
   서버가 빈칸을 그릴 때는 `tabBarHeight`를 모르므로 기본 높이를 두고 연결 뒤 맞춘다. 운영에서는 `_tabs`를 서버에서 그리지 않는다(T292).
+  기본 높이는 56px이다. 연결 답에 `tabBarHeight`가 있으면 그것을, 뒤에 온 `layout.changed`가 있으면 그것을 쓴다(T475).
 - **웹을 다시 읽거나 웹이 죽으면** 앱은 탭바를 숨기고 다음 `chrome.changed`를 기다린다.
 
 ### 바꿀 코드
@@ -291,13 +292,15 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 
 ## Android 앱 열기
 
-`native/android`에는 웹을 띄우는 WebView 하나와 [여는 주소](#여는-주소)의 규칙만 있다. 로그인, 브리지, 오류 화면, 뒤로 가기, 렌더러 종료 복구는 아직 없다.
-렌더러가 죽으면 지금은 앱도 함께 끝난다.
+`native/android`에는 네이티브 로그인, 웹을 띄우는 WebView, [여는 주소](#여는-주소)의 규칙, 브리지, 오류 화면이 있다. 뒤로 가기는 아직 없다.
+렌더러가 죽으면 WebView를 버리고 새로 만든다. 1분 안에 두 번 죽거나 첫 문서를 받지 못하면 오류 화면과 "다시 시도"를 보인다(T471).
 `allowBackup=false`는 [Android 12 이상의 기기 간 이전을 막지 않는다](https://developer.android.com/about/versions/12/behavior-changes-12#backup-restore). 그래서 WebView 쿠키(`app_webview`)도 새 기기로 옮겨질 수 있다. a4에서 `dataExtractionRules`로 막는다.
 
 1. `bun run dev`로 웹과 BFF를 띄운다.
 2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`과 `adb reverse tcp:3002 tcp:3002`로 에뮬레이터의 `localhost:3000`(웹)과 `localhost:3002`(BFF)를 맥에 잇는다. debug는 평문 HTTP를 `localhost`에만 허용해 `10.0.2.2`로는 안 된다.
 3. `native/android`에서 `./gradlew installDebug`로 깔고 앱을 연다. 명령마다 `JAVA_HOME`(JDK 17)과 `ANDROID_HOME`을 준다.
+
+에뮬레이터 시험(`connectedDebugAndroidTest`)은 에뮬레이터의 `localhost:3000`에 시험용 웹 서버를 띄운다. 시험 전에 `adb reverse --remove tcp:3000`으로 2번의 연결을 지운다.
 
 | 빌드 | `WEB_ORIGIN`(`BuildConfig`) | `BFF_ORIGIN`(`BuildConfig`) | 평문 HTTP |
 | --- | --- | --- | --- |

@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         accountDialog?.dismiss()
         accountDialog = null
         model?.close()
+        discardShell()
         super.onDestroy()
     }
 
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun show(screen: Screen, graph: AppGraph, model: AppModel) {
-        if (screen != Screen.Web) shell = null
+        if (screen != Screen.Web) discardShell()
         backToSignIn.isEnabled = screen == Screen.SignUp
         when (screen) {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
@@ -106,17 +107,7 @@ class MainActivity : ComponentActivity() {
             Screen.SignUp -> showContent(
                 SignUpView(this, signUpForm, graph.session::signUp, graph.worker, model::signedIn, model::showSignIn).view,
             )
-            Screen.Web -> {
-                val web = shell ?: WebShell(
-                    this,
-                    configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"),
-                    model.bridgeHandlers,
-                    mapOf(WebShell.COOKIES_CHANGED to { _ -> graph.writeCookies() }),
-                    ::openExternally,
-                )
-                    .also { shell = it; it.start() }
-                showContent(web.webView)
-            }
+            Screen.Web -> showContent((shell ?: webShell(graph, model).also { shell = it; it.start() }).webView)
             Screen.Failed -> showContent(failureScreen { model.retry() })
             Screen.UpdateRequired -> showContent(
                 TextView(this).apply {
@@ -125,6 +116,30 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+    }
+
+    private fun webShell(graph: AppGraph, model: AppModel): WebShell {
+        lateinit var created: WebShell
+        created = WebShell(
+            this,
+            configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"),
+            model.bridgeHandlers,
+            mapOf(WebShell.COOKIES_CHANGED to { _ -> graph.writeCookies() }),
+            onRenderGone = {
+                if (shell === created) {
+                    shell = null
+                    model.webCrashed()
+                }
+            },
+            onLoadFailed = { if (shell === created) model.webFailedToLoad() },
+            openExternally = ::openExternally,
+        )
+        return created
+    }
+
+    private fun discardShell() {
+        shell?.destroy()
+        shell = null
     }
 
     private fun showAccount(screen: AccountScreen?, model: AppModel) {

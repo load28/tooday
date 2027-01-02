@@ -252,10 +252,89 @@ describe('notify (T423)', () => {
   it('이벤트를 id 없이 빈 params로 보낸다', () => {
     const { bridge, sent } = setup();
 
-    bridge.notify('initialized');
+    bridge.notify('initialized', {});
 
     const message: unknown = JSON.parse(sent[0] ?? '');
     expect(v.parse(webToNativeEventSchema, message)).toStrictEqual(message);
     expect(message).toStrictEqual({ jsonrpc: '2.0', method: 'initialized', params: {} });
+  });
+
+  it('이벤트의 params를 실어 보내고, 계약과 다른 params는 컴파일되지 않는다 (T474)', () => {
+    const { bridge, sent } = setup();
+
+    bridge.notify('chrome.changed', { tab: 'today', sheetOpen: false, canGoBack: true });
+    // @ts-expect-error
+    bridge.notify('chrome.changed', {});
+    // @ts-expect-error
+    bridge.notify('chrome.changed');
+    // @ts-expect-error
+    bridge.notify('cookies.changed', { any: 1 });
+
+    expect(JSON.parse(sent[0] ?? '')).toStrictEqual({
+      jsonrpc: '2.0',
+      method: 'chrome.changed',
+      params: { tab: 'today', sheetOpen: false, canGoBack: true },
+    });
+  });
+});
+
+describe('앱이 보낸 이벤트 (T475)', () => {
+  it('맞는 이벤트를 params와 함께 듣는 쪽에 넘긴다', () => {
+    const { bridge, answer } = setup();
+    const tabs: unknown[] = [];
+    const heights: unknown[] = [];
+    bridge.on('tab.selected', (params) => tabs.push(params));
+    bridge.on('layout.changed', (params) => heights.push(params));
+
+    answer({ jsonrpc: '2.0', method: 'tab.selected', params: { tab: 'projects', futureField: 1 } });
+    answer({ jsonrpc: '2.0', method: 'layout.changed', params: { tabBarHeight: 83 } });
+
+    expect(tabs).toStrictEqual([{ tab: 'projects' }]);
+    expect(heights).toStrictEqual([{ tabBarHeight: 83 }]);
+  });
+
+  it.each([
+    ['모르는 탭', { jsonrpc: '2.0', method: 'tab.selected', params: { tab: 'settings' } }],
+    ['params가 없음', { jsonrpc: '2.0', method: 'tab.selected' }],
+    ['id가 있음', { jsonrpc: '2.0', id: '1', method: 'tab.selected', params: { tab: 'today' } }],
+    ['JSON-RPC 버전이 다름', { jsonrpc: '1.0', method: 'tab.selected', params: { tab: 'today' } }],
+    ['모르는 이벤트', { jsonrpc: '2.0', method: 'future.event', params: {} }],
+    ['객체의 기본 속성 이름', { jsonrpc: '2.0', method: 'toString', params: {} }],
+    ['JSON이 아님', 'not json'],
+  ])('받지 않을 메시지는 넘기지 않는다: %s', (_, message) => {
+    const { bridge, answer } = setup();
+    const heard = vi.fn();
+    bridge.on('tab.selected', heard);
+
+    answer(message);
+
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it('그만 들으면 넘기지 않고, 다른 쪽은 계속 듣는다', () => {
+    const { bridge, answer } = setup();
+    const first = vi.fn();
+    const second = vi.fn();
+    const stop = bridge.on('back.pressed', first);
+    bridge.on('back.pressed', second);
+
+    stop();
+    answer({ jsonrpc: '2.0', method: 'back.pressed', params: {} });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith({});
+  });
+
+  it('닫은 뒤에는 이벤트를 넘기지도 보내지도 않는다', () => {
+    const { bridge, answer, sent } = setup();
+    const heard = vi.fn();
+    bridge.on('back.pressed', heard);
+
+    bridge.close();
+    answer({ jsonrpc: '2.0', method: 'back.pressed', params: {} });
+    bridge.notify('cookies.changed', {});
+
+    expect(heard).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 });
