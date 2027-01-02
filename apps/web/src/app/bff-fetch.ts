@@ -1,6 +1,12 @@
 import { ACCOUNT_PARAM, accountTag, TRPC_ENDPOINT } from '@tooday/shared';
 import { requestBffUrl } from '@/app/runtime-config';
-import { type AuthProcedure, COOKIE_EFFECT, markCookiesRenewed, replaceCookies } from '@/app/session-cookies';
+import {
+  type AuthProcedure,
+  announceCookiesChanged,
+  COOKIE_EFFECT,
+  markCookiesRenewed,
+  replaceCookies,
+} from '@/app/session-cookies';
 
 /**
  * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
@@ -40,6 +46,7 @@ export function sendBff(input: RequestInfo | URL, init?: RequestInit): Promise<R
   return replaceCookies(async (taken) => {
     const res = await fetchBff(input, init, taken);
     if (res.ok && effect === 'renewed') markCookiesRenewed();
+    if (res.ok && effect === 'removed') announceCookiesChanged();
     return res;
   });
 }

@@ -477,3 +477,4 @@
 | T454 | [Android 앱이 켤 때 로그인 화면과 웹 중 하나를 고르고, 로그인하면 웹 세션을 만든다](T454-android-app-flow.md) | 높음 | ✅ 완료 |
 | T455 | [Android 앱이 웹의 session.renew와 session.end에 답한다](T455-android-session-handlers.md) | 높음 | ✅ 완료 |
 | T456 | [Android 앱이 앞으로 나올 때 끝나 가는 앱 세션을 갱신한다](T456-android-foreground-renewal.md) | 높음 | ✅ 완료 |
+| T457 | [웹이 쿠키가 바뀌면 앱에 cookies.changed를 알린다](T457-web-cookies-changed.md) | 중간 | ✅ 완료 |

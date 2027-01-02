@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RefreshUnavailableError, refreshSession } from '@/app/refresh-session';
+import { announceCookiesChanged, onCookiesChanged } from '@/app/session-cookies';
 import type { TrpcContext } from '@/app/trpc';
 import { createTestTrpc } from '@/app/trpc.fixture';
 
@@ -358,5 +359,67 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
     (await bff.arrived('auth.refresh')).fail();
     expect(await refreshed).toBeInstanceOf(RefreshUnavailableError);
     await bff.arrived('auth.refresh');
+  });
+});
+
+describe('쿠키가 바뀌면 알린다 (T457)', () => {
+  function listen() {
+    const heard = vi.fn();
+    const stop = onCookiesChanged(heard);
+    return { heard, stop };
+  }
+
+  it.each(Object.entries(RENEWING))('%s가 성공하면 알린다', async (_procedure, send) => {
+    const { heard, stop } = listen();
+    const answers = holdAnswers();
+    const sending = settled(send());
+    (await answers.arrived(_procedure)).answer(200);
+    expect(await sending).toBe('ok');
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it.each(Object.entries(REMOVING))('%s가 성공하면 알린다', async (_procedure, send) => {
+    const { heard, stop } = listen();
+    const answers = holdAnswers();
+    const sending = settled(send());
+    (await answers.arrived(_procedure)).answer(200);
+    expect(await sending).toBe('ok');
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('실패한 로그아웃은 알리지 않는다', async () => {
+    const { heard, stop } = listen();
+    const answers = holdAnswers();
+    const sending = settled(REMOVING['auth.logout']());
+    (await answers.arrived('auth.logout')).answer(500);
+    expect(await sending).toBe('failed');
+    expect(heard).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('갱신이 성공하면 알린다', async () => {
+    const { heard, stop } = listen();
+    const answers = holdAnswers();
+    const refreshing = refreshSession();
+    (await answers.arrived('auth.refresh')).answer(200);
+    expect(await refreshing).toBe(true);
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('듣기를 그만두면 알리지 않고, 한 듣는 쪽의 오류가 다른 쪽을 막지 않는다', () => {
+    const stopped = listen();
+    stopped.stop();
+    const broken = onCookiesChanged(() => {
+      throw new Error('boom');
+    });
+    const { heard, stop } = listen();
+    announceCookiesChanged();
+    expect(stopped.heard).not.toHaveBeenCalled();
+    expect(heard).toHaveBeenCalledTimes(1);
+    broken();
+    stop();
   });
 });

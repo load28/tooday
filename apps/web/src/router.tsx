@@ -9,6 +9,7 @@ import { endAppSession } from '@/app/native-bridge/session-end';
 import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { reopenPage } from '@/app/reopen-page';
+import { onCookiesChanged } from '@/app/session-cookies';
 import { receivesSessionCookies } from '@/app/ssr-headers';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
@@ -55,6 +56,15 @@ export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
   const askAppToReconnect = createSessionReconnect(nativeConnection);
+  if (typeof window !== 'undefined') {
+    onCookiesChanged(() => {
+      void nativeConnection
+        .then((connection) => {
+          if (connection.kind === 'app') connection.bridge.notify('cookies.changed');
+        })
+        .catch(() => {});
+    });
+  }
   let handedOver: SessionReconnect | undefined;
   function reconnectSession(): Promise<SessionReconnect> {
     const answer = handedOver;
