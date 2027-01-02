@@ -6,6 +6,12 @@ protocol AccountService: Sendable {
   func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome
   func issueWebTicket(accessToken: String) async throws -> String
   func logout(accessToken: String, refreshToken: String) async throws
+  func changePassword(accessToken: String, current: String, new: String) async throws -> AppTokens
+  func deleteAccount(accessToken: String, password: String) async throws
+}
+
+enum AccountActionError: Error, Equatable {
+  case signedOut
 }
 
 enum SessionRenewal: Equatable {
@@ -76,6 +82,44 @@ actor AccountSession {
     guard let tokens else { return }
     let api = self.api
     Task { try? await api.logout(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken) }
+  }
+
+  func changePassword(current: String, new: String) async throws {
+    let started = generation
+    let api = self.api
+    let tokens = try await authorized(since: started) { try await api.changePassword(accessToken: $0, current: current, new: new) }
+    guard started == generation else { throw AccountActionError.signedOut }
+    startNewSession()
+    try vault.discardPendingRefreshKey()
+    try vault.save(tokens)
+  }
+
+  func deleteAccount(password: String) async throws {
+    let started = generation
+    let api = self.api
+    try await authorized(since: started) { try await api.deleteAccount(accessToken: $0, password: password) }
+    guard started == generation else { return }
+    startNewSession()
+    try? vault.clear()
+  }
+
+  private func authorized<T: Sendable>(
+    since started: Int,
+    _ operation: @Sendable (String) async throws -> T
+  ) async throws -> T {
+    guard let tokens = try? vault.tokens() else { throw AccountActionError.signedOut }
+    do {
+      return try await operation(tokens.accessToken)
+    } catch AccountAPIError.rejected(status: 401, _) {
+      guard started == generation else { throw AccountActionError.signedOut }
+      switch await renew() {
+      case .signedOut: throw AccountActionError.signedOut
+      case .unavailable: throw AccountAPIError.unavailable
+      case .renewed:
+        guard started == generation, let renewed = try? vault.tokens() else { throw AccountActionError.signedOut }
+        return try await operation(renewed.accessToken)
+      }
+    }
   }
 
   func renew() async -> SessionRenewal {

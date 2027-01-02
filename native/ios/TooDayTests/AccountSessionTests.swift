@@ -64,6 +64,35 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
     return try lock.withLock { ticketAnswers.isEmpty ? .failure(.unavailable) : ticketAnswers.removeFirst() }.get()
   }
 
+  var changeAnswers: [Result<AppTokens, AccountAPIError>] = []
+  var deleteAnswers: [Result<Void, AccountAPIError>] = []
+  var holdChange = false
+  private var changeGates: [CheckedContinuation<Void, Never>] = []
+  private var _changes: [(String, String, String)] = []
+  private var _deletions: [(String, String)] = []
+  var changes: [(String, String, String)] { lock.withLock { _changes } }
+  var deletions: [(String, String)] { lock.withLock { _deletions } }
+  var changeWaiting: Int { lock.withLock { changeGates.count } }
+
+  func releaseChanges() {
+    let held = lock.withLock {
+      defer { changeGates.removeAll() }
+      return changeGates
+    }
+    held.forEach { $0.resume() }
+  }
+
+  func changePassword(accessToken: String, current: String, new: String) async throws -> AppTokens {
+    lock.withLock { _changes.append((accessToken, current, new)) }
+    if holdChange { await withCheckedContinuation { gate in lock.withLock { changeGates.append(gate) } } }
+    return try lock.withLock { changeAnswers.isEmpty ? .failure(.unavailable) : changeAnswers.removeFirst() }.get()
+  }
+
+  func deleteAccount(accessToken: String, password: String) async throws {
+    lock.withLock { _deletions.append((accessToken, password)) }
+    try lock.withLock { deleteAnswers.isEmpty ? .failure(.unavailable) : deleteAnswers.removeFirst() }.get()
+  }
+
   func logout(accessToken: String, refreshToken: String) async throws {
     onLogout?()
     lock.withLock { _logouts.append((accessToken, refreshToken)) }
@@ -373,5 +402,129 @@ func waitFor(_ condition: () -> Bool) async throws {
   while !condition() {
     try #require(ContinuousClock.now < deadline)
     try await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+struct AccountActionTests {
+  let api = FakeAccountService()
+  let store = MemoryStore()
+  let vault: TokenVault
+  let old = AppTokens(accessToken: "a1", refreshToken: "r1")
+  let renewed = AppTokens(accessToken: "a2", refreshToken: "r2")
+  let changed = AppTokens(accessToken: "a3", refreshToken: "r3")
+
+  init() {
+    vault = TokenVault(store: store, defaults: UserDefaults(suiteName: "AccountActionTests.\(UUID().uuidString)")!)
+  }
+
+  func session() -> AccountSession {
+    let supply = KeySupply(["key-1", "key-2"])
+    return AccountSession(api: api, vault: vault, pause: { _ in }, newRefreshKey: { supply.next() })
+  }
+
+  @Test func changingThePasswordKeepsTheNewTokensAndDropsAnOldKey() async throws {
+    try vault.save(old)
+    try vault.savePendingRefreshKey("stale")
+    api.changeAnswers = [.success(changed)]
+    try await session().changePassword(current: "old-pass", new: "new-pass-1")
+    #expect(api.changes.map(\.0) == ["a1"])
+    #expect(api.changes.map(\.1) == ["old-pass"])
+    #expect(api.changes.map(\.2) == ["new-pass-1"])
+    #expect(try vault.tokens() == changed)
+    #expect(try vault.pendingRefreshKey() == nil)
+  }
+
+  @Test func aRejectedChangeKeepsTheTokens() async throws {
+    try vault.save(old)
+    api.changeAnswers = [.failure(.rejected(status: 403, code: "INVALID_PASSWORD"))]
+    await #expect(throws: AccountAPIError.rejected(status: 403, code: "INVALID_PASSWORD")) {
+      try await session().changePassword(current: "wrong", new: "new-pass-1")
+    }
+    #expect(try vault.tokens() == old)
+  }
+
+  @Test func anExpiredAccessTokenIsRenewedAndTheChangeIsSentOnceMore() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.renewed(renewed)]
+    api.changeAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED")), .success(changed)]
+    try await session().changePassword(current: "old-pass", new: "new-pass-1")
+    #expect(api.changes.map(\.0) == ["a1", "a2"])
+    #expect(try vault.tokens() == changed)
+  }
+
+  @Test func aRenewalThatSignsOutEndsTheAction() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.signedOut]
+    api.changeAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    api.deleteAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    await #expect(throws: AccountActionError.signedOut) {
+      try await session().changePassword(current: "old-pass", new: "new-pass-1")
+    }
+    #expect(try vault.tokens() == nil)
+    await #expect(throws: AccountActionError.signedOut) { try await session().deleteAccount(password: "pass") }
+    #expect(api.changes.count == 1)
+    #expect(api.deletions.isEmpty)
+  }
+
+  @Test func aRenewalThatCannotReachTheServerIsUnavailable() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.unavailable]
+    api.deleteAnswers = [.failure(.rejected(status: 401, code: "UNAUTHORIZED"))]
+    await #expect(throws: AccountAPIError.unavailable) { try await session().deleteAccount(password: "pass") }
+    #expect(try vault.tokens() == old)
+  }
+
+  @Test func aSignOutDuringTheChangeDropsTheNewTokens() async throws {
+    try vault.save(old)
+    api.holdChange = true
+    api.changeAnswers = [.success(changed)]
+    let session = session()
+    let changing = Task { try await session.changePassword(current: "old-pass", new: "new-pass-1") }
+    try await waitFor { api.changeWaiting == 1 }
+    await session.signOut()
+    api.releaseChanges()
+    await #expect(throws: AccountActionError.signedOut) { try await changing.value }
+    #expect(try vault.tokens() == nil)
+  }
+
+  @Test func aRenewalThatEndsAfterTheChangeCannotUndoIt() async throws {
+    try vault.save(old)
+    api.holdRefresh = true
+    api.refreshAnswers = [.signedOut]
+    api.changeAnswers = [.success(changed)]
+    let session = session()
+    let renewing = Task { await session.renew() }
+    try await waitFor { api.waiting == 1 }
+    try await session.changePassword(current: "old-pass", new: "new-pass-1")
+    api.release()
+    #expect(await renewing.value == .renewed)
+    #expect(try vault.tokens() == changed)
+  }
+
+  @Test func deletingTheAccountForgetsTheTokensWithoutALogout() async throws {
+    try vault.save(old)
+    try vault.savePendingRefreshKey("stale")
+    api.deleteAnswers = [.success(())]
+    let session = session()
+    try await session.deleteAccount(password: "pass")
+    #expect(api.deletions.map(\.0) == ["a1"])
+    #expect(api.deletions.map(\.1) == ["pass"])
+    #expect(store.items.isEmpty)
+    #expect(api.logouts.isEmpty)
+    #expect(await !session.isSignedIn)
+  }
+
+  @Test func aRejectedDeletionKeepsTheTokens() async throws {
+    try vault.save(old)
+    api.deleteAnswers = [.failure(.rejected(status: 429, code: "RATE_LIMITED"))]
+    await #expect(throws: AccountAPIError.rejected(status: 429, code: "RATE_LIMITED")) {
+      try await session().deleteAccount(password: "pass")
+    }
+    #expect(try vault.tokens() == old)
+  }
+
+  @Test func anActionWithoutTokensIsSignedOut() async throws {
+    await #expect(throws: AccountActionError.signedOut) { try await session().deleteAccount(password: "pass") }
+    #expect(api.deletions.isEmpty)
   }
 }
