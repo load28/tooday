@@ -38,7 +38,10 @@ extension AppModel.Account {
       openWebSession: { _ in false },
       signOut: {},
       renewIfExpiring: { nil },
-      isTooOld: { false }
+      isTooOld: { false },
+      changePassword: { _, _ in },
+      deleteAccount: { _ in },
+      clearWebData: {}
     )
   }
 }

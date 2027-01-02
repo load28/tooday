@@ -15,6 +15,9 @@ struct RootView: View {
       SignUpView(model: model.registration, onSignedUp: { Task { await model.signedIn() } }, onSignIn: { model.showSignIn() })
     case .web:
       WebShellView(webOrigin: webOrigin, openExternally: openExternally, handlers: model.bridgeHandlers)
+        .sheet(item: Binding(get: { model.accountScreen }, set: { if $0 == nil { model.cancelAccount() } })) { screen in
+          AccountSheet(model: model, screen: screen)
+        }
     case .updateRequired:
       VStack(spacing: 16) {
         Text("새 버전이 필요해요.")

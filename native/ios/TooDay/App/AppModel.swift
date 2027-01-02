@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import WebKit
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -23,6 +24,25 @@ final class AppModel: ObservableObject {
     var signOut: () async -> Void
     var renewIfExpiring: () async -> SessionRenewal?
     var isTooOld: () async -> Bool
+    var changePassword: (String, String) async throws -> Void
+    var deleteAccount: (String) async throws -> Void
+    var clearWebData: () async -> Void
+  }
+
+  enum AccountScreen: String, Decodable, Identifiable {
+    case changePassword = "change-password"
+    case deleteAccount = "delete-account"
+
+    var id: Self { self }
+  }
+
+  enum AccountOutcome: String {
+    case completed
+    case cancelled
+  }
+
+  struct AccountParams: Decodable {
+    let screen: AccountScreen
   }
 
   enum Renewal: String, Encodable {
@@ -33,7 +53,10 @@ final class AppModel: ObservableObject {
   static let renewCooldown: TimeInterval = 60
 
   @Published private(set) var screen: Screen = .starting {
-    didSet { if blocked, screen != .updateRequired { screen = .updateRequired } }
+    didSet {
+      if blocked, screen != .updateRequired { screen = .updateRequired }
+      if screen != .web, accountAnswer != nil { finishAccount(.cancelled) }
+    }
   }
   private var blocked = false
   private var starting = false
@@ -43,6 +66,11 @@ final class AppModel: ObservableObject {
   private let now: () -> Date
   private var renewing: Task<Renewal, Error>?
   private var lastRenewal: Date?
+  @Published private(set) var accountScreen: AccountScreen?
+  @Published private(set) var accountBusy = false
+  private(set) var changePassword: ChangePasswordModel?
+  private(set) var deleteAccount: DeleteAccountModel?
+  private var accountAnswer: CheckedContinuation<AccountOutcome, Never>?
 
   init(account: Account, now: @escaping () -> Date = Date.init) {
     self.account = account
@@ -60,6 +88,10 @@ final class AppModel: ObservableObject {
       BridgeHandler("session.end") { [weak self] (_: EmptyParams) in
         await self?.endSession()
         return StatusResult(status: "ended")
+      },
+      BridgeHandler("account.open") { [weak self] (params: AccountParams) in
+        guard let self else { throw BridgeErrorCode.unavailable }
+        return StatusResult(status: try await self.openAccount(params.screen).rawValue)
       },
     ]
   }
@@ -79,7 +111,78 @@ final class AppModel: ObservableObject {
     return try await task.value
   }
 
+  func openAccount(_ screen: AccountScreen) async throws -> AccountOutcome {
+    guard self.screen == .web else { throw BridgeErrorCode.unavailable }
+    guard accountAnswer == nil else { throw BridgeErrorCode.busy }
+    let account = self.account
+    switch screen {
+    case .changePassword: changePassword = ChangePasswordModel(change: account.changePassword)
+    case .deleteAccount: deleteAccount = DeleteAccountModel(delete: account.deleteAccount)
+    }
+    accountScreen = screen
+    return await withCheckedContinuation { accountAnswer = $0 }
+  }
+
+  func cancelAccount() {
+    guard !accountBusy else { return }
+    finishAccount(.cancelled)
+  }
+
+  func submitChangePassword() async {
+    guard accountScreen == .changePassword, !accountBusy, let form = changePassword else { return }
+    accountBusy = true
+    defer { accountBusy = false }
+    switch await form.submit() {
+    case .stay:
+      return
+    case .signedOut:
+      finishAccount(.cancelled)
+      screen = .signIn
+    case .done:
+      guard screen == .web else { return }
+      switch await account.webTicket() {
+      case .signedOut:
+        finishAccount(.cancelled)
+        screen = .signIn
+        return
+      case .unavailable:
+        break
+      case .ticket(let ticket):
+        if await account.openWebSession(ticket) { lastRenewal = now() }
+      }
+      finishAccount(.completed)
+    }
+  }
+
+  func submitDeleteAccount() async {
+    guard accountScreen == .deleteAccount, !accountBusy, let form = deleteAccount else { return }
+    accountBusy = true
+    defer { accountBusy = false }
+    switch await form.submit() {
+    case .stay:
+      return
+    case .signedOut:
+      finishAccount(.cancelled)
+      screen = .signIn
+    case .done:
+      await account.clearWebData()
+      finishAccount(.completed)
+      lastRenewal = nil
+      screen = .signIn
+    }
+  }
+
+  private func finishAccount(_ outcome: AccountOutcome) {
+    accountScreen = nil
+    changePassword = nil
+    deleteAccount = nil
+    let answer = accountAnswer
+    accountAnswer = nil
+    answer?.resume(returning: outcome)
+  }
+
   func endSession() async {
+    finishAccount(.cancelled)
     renewing?.cancel()
     await account.signOut()
     lastRenewal = nil
@@ -176,6 +279,12 @@ extension AppModel.Account {
       isTooOld: {
         let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return AppVersion.isTooOld(running: running, minimum: await api.minimumIOSVersion())
+      },
+      changePassword: { try await session.changePassword(current: $0, new: $1) },
+      deleteAccount: { try await session.deleteAccount(password: $0) },
+      clearWebData: {
+        let store = WKWebsiteDataStore.default()
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
       }
     )
   }
