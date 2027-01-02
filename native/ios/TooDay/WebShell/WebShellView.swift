@@ -4,9 +4,10 @@ import WebKit
 struct WebShellView: UIViewRepresentable {
   let webOrigin: WebOrigin
   let openExternally: (URL) -> Void
+  var handlers: [BridgeHandler] = []
 
   func makeCoordinator() -> WebShell {
-    WebShell(webOrigin: webOrigin, openExternally: openExternally, handlers: [])
+    WebShell(webOrigin: webOrigin, openExternally: openExternally, handlers: handlers)
   }
 
   func makeUIView(context: Context) -> WKWebView {

@@ -17,16 +17,76 @@ final class AppModel: ObservableObject {
     var signIn: (String, String) async throws -> Void
     var webTicket: () async -> WebTicketResult
     var openWebSession: (String) async -> Bool
+    var signOut: () async -> Void
   }
+
+  enum Renewal: String, Encodable {
+    case renewed
+    case signedOut = "signed-out"
+  }
+
+  static let renewCooldown: TimeInterval = 60
 
   @Published private(set) var screen: Screen = .starting
   private var starting = false
   let login: LoginModel
   private let account: Account
+  private let now: () -> Date
+  private var renewing: Task<Renewal, Error>?
+  private var lastRenewal: Date?
 
-  init(account: Account) {
+  init(account: Account, now: @escaping () -> Date = Date.init) {
     self.account = account
+    self.now = now
     login = LoginModel(signIn: account.signIn)
+  }
+
+  var bridgeHandlers: [BridgeHandler] {
+    [
+      BridgeHandler("session.renew") { [weak self] (_: EmptyParams) in
+        guard let self else { throw BridgeErrorCode.unavailable }
+        return StatusResult(status: try await self.renewWebSession().rawValue)
+      },
+      BridgeHandler("session.end") { [weak self] (_: EmptyParams) in
+        await self?.endSession()
+        return StatusResult(status: "ended")
+      },
+    ]
+  }
+
+  func renewWebSession() async throws -> Renewal {
+    if let renewing { return try await renewing.value }
+    let task = Task { try await self.renewOnce() }
+    renewing = task
+    defer { renewing = nil }
+    return try await task.value
+  }
+
+  func endSession() async {
+    renewing?.cancel()
+    await account.signOut()
+    lastRenewal = nil
+    screen = .signIn
+  }
+
+  private func renewOnce() async throws -> Renewal {
+    guard screen == .web else { throw BridgeErrorCode.unavailable }
+    if let lastRenewal, now().timeIntervalSince(lastRenewal) < Self.renewCooldown { throw BridgeErrorCode.unavailable }
+    switch await account.webTicket() {
+    case .signedOut:
+      screen = .signIn
+      return .signedOut
+    case .unavailable:
+      throw BridgeErrorCode.unavailable
+    case .ticket(let ticket):
+      guard screen == .web else { return .signedOut }
+      guard await account.openWebSession(ticket), screen == .web else {
+        if screen != .web { return .signedOut }
+        throw BridgeErrorCode.unavailable
+      }
+      lastRenewal = now()
+      return .renewed
+    }
   }
 
   func start(protectedDataAvailable: Bool) async {
@@ -75,7 +135,14 @@ extension AppModel.Account {
       isSignedIn: { await session.isSignedIn },
       signIn: { try await session.signIn(email: $0, password: $1) },
       webTicket: { await session.webTicket() },
-      openWebSession: { ticket in await opener?.open(ticket: ticket) ?? false }
+      openWebSession: { ticket in await opener?.open(ticket: ticket) ?? false },
+      signOut: { await session.signOut() }
     )
   }
+}
+
+struct EmptyParams: Decodable {}
+
+struct StatusResult: Encodable {
+  let status: String
 }
