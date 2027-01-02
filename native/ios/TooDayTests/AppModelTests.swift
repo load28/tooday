@@ -315,7 +315,7 @@ struct AppModelBridgeTests {
     let dispatcher = Dispatcher(handlers: model.bridgeHandlers)
     let initialize = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.initialize(id: "1"))))
     let capabilities = try #require(initialize.object?["result"]?.object?["capabilities"])
-    #expect(try capabilities.text == #"["session.renew","session.end"]"#)
+    #expect(try capabilities.text == #"["session.renew","session.end","account.open"]"#)
     let renewed = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.request("session.renew", id: "2"))))
     #expect(try renewed.object?["result"]?.text == #"{"status":"renewed"}"#)
     let ended = try #require(try await dispatcher.answer(to: try JSONValue(text: BridgeText.request("session.end", id: "3"))))
