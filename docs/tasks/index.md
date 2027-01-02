@@ -459,3 +459,4 @@
 | T436 | [iOS 앱이 토큰을 Keychain에 두고 다시 깐 뒤에는 지운다](T436-ios-token-vault.md) | 높음 | ✅ 완료 |
 | T437 | [iOS·Android 네이티브 테스트를 CI에서 빼고 로컬로 대신한다](T437-skip-ios-ci.md) | 중간 | ✅ 완료 |
 | T439 | [CI 수동 실행을 PR마다 하지 않고 묶어서 줄인다](T439-group-manual-ci.md) | 중간 | ✅ 완료 |
+| T438 | [iOS 앱이 BFF의 인증 API를 부르는 클라이언트를 둔다](T438-ios-account-api.md) | 높음 | ✅ 완료 |

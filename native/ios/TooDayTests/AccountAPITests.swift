@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+
+@testable import TooDay
+
+final class StubHTTP: HTTPClient, @unchecked Sendable {
+  var reply: (Int, String) = (200, "{}")
+  var failure: Error?
+  private(set) var requests: [URLRequest] = []
+
+  func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    requests.append(request)
+    if let failure { throw failure }
+    let response = HTTPURLResponse(url: request.url!, statusCode: reply.0, httpVersion: nil, headerFields: nil)!
+    return (Data(reply.1.utf8), response)
+  }
+
+  func body(_ index: Int = 0) throws -> [String: String] {
+    let data = try #require(requests[index].httpBody)
+    return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+  }
+}
+
+struct AccountAPITests {
+  let http = StubHTTP()
+  var api: AccountAPI { AccountAPI(bffOrigin: URL(string: "https://bff.example.com")!, http: http) }
+  let ticket = String(repeating: "ab", count: 32)
+
+  static func error(_ status: Int, _ code: String) -> String {
+    #"{"error":{"message":"x","code":-32001,"data":{"code":"\#(code)","httpStatus":\#(status)}}}"#
+  }
+
+  @Test func logsInAsANativeClientAndReturnsTheTokens() async throws {
+    http.reply = (200, #"{"result":{"data":{"user":{"id":"u"},"accessToken":"a1","refreshToken":"r1"}}}"#)
+    let tokens = try await api.login(email: "one@example.com", password: "secret")
+    #expect(tokens == AppTokens(accessToken: "a1", refreshToken: "r1"))
+    let request = try #require(http.requests.first)
+    #expect(request.url?.absoluteString == "https://bff.example.com/trpc/auth.login")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "X-Client") == "native")
+    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(try http.body() == ["email": "one@example.com", "password": "secret"])
+  }
+
+  @Test func treatsALoginWithoutTokensAsMalformed() async throws {
+    http.reply = (200, #"{"result":{"data":{"user":{"id":"u"}}}}"#)
+    await #expect(throws: AccountAPIError.malformed) { try await api.login(email: "e", password: "p") }
+  }
+
+  @Test func reportsARejectedLoginWithItsCode() async throws {
+    http.reply = (401, Self.error(401, "INVALID_CREDENTIALS"))
+    await #expect(throws: AccountAPIError.rejected(status: 401, code: "INVALID_CREDENTIALS")) {
+      try await api.login(email: "e", password: "p")
+    }
+  }
+
+  @Test(arguments: [500, 503])
+  func reportsServerErrorsAsUnavailable(status: Int) async throws {
+    http.reply = (status, "oops")
+    await #expect(throws: AccountAPIError.unavailable) { try await api.login(email: "e", password: "p") }
+  }
+
+  @Test func reportsNetworkFailuresAsUnavailable() async throws {
+    http.failure = URLError(.notConnectedToInternet)
+    await #expect(throws: AccountAPIError.unavailable) { try await api.login(email: "e", password: "p") }
+  }
+
+  @Test func refreshSendsTheTokenAndKeyAndReturnsTheNewTokens() async throws {
+    http.reply = (200, #"{"result":{"data":{"ok":true,"accessToken":"a2","refreshToken":"r2"}}}"#)
+    let outcome = await api.refresh(refreshToken: "r1", refreshKey: "key")
+    #expect(outcome == .renewed(AppTokens(accessToken: "a2", refreshToken: "r2")))
+    #expect(http.requests.first?.url?.lastPathComponent == "auth.refresh")
+    #expect(try http.body() == ["refreshToken": "r1", "refreshKey": "key"])
+  }
+
+  @Test(arguments: [
+    (401, "UNAUTHORIZED", RefreshOutcome.signedOut),
+    (409, "REFRESH_SUPERSEDED", RefreshOutcome.superseded),
+    (409, "CONFLICT", RefreshOutcome.unavailable),
+    (429, "TOO_MANY_REQUESTS", RefreshOutcome.unavailable),
+    (500, "INTERNAL_SERVER_ERROR", RefreshOutcome.unavailable),
+  ])
+  func refreshSortsTheAnswer(status: Int, code: String, expected: RefreshOutcome) async throws {
+    http.reply = (status, Self.error(status, code))
+    #expect(await api.refresh(refreshToken: "r1", refreshKey: "key") == expected)
+  }
+
+  @Test func refreshWithoutTokensIsUnavailable() async throws {
+    http.reply = (200, #"{"result":{"data":{"ok":true}}}"#)
+    #expect(await api.refresh(refreshToken: "r1", refreshKey: "key") == .unavailable)
+  }
+
+  @Test func issuesAWebTicketWithTheBearerTokenAndNoBody() async throws {
+    http.reply = (200, #"{"result":{"data":{"ticket":"\#(ticket)"}}}"#)
+    #expect(try await api.issueWebTicket(accessToken: "a1") == ticket)
+    let request = try #require(http.requests.first)
+    #expect(request.url?.lastPathComponent == "auth.issueWebTicket")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer a1")
+    #expect(request.value(forHTTPHeaderField: "X-Client") == "native")
+    #expect(request.httpBody == nil)
+  }
+
+  @Test(arguments: ["short", String(repeating: "AB", count: 32), String(repeating: "zz", count: 32)])
+  func rejectsATicketOfTheWrongShape(value: String) async throws {
+    http.reply = (200, #"{"result":{"data":{"ticket":"\#(value)"}}}"#)
+    await #expect(throws: AccountAPIError.malformed) { try await api.issueWebTicket(accessToken: "a1") }
+  }
+
+  @Test func logsOutWithTheRefreshToken() async throws {
+    http.reply = (200, #"{"result":{"data":{"ok":true}}}"#)
+    try await api.logout(accessToken: "a1", refreshToken: "r1")
+    #expect(http.requests.first?.url?.lastPathComponent == "auth.logout")
+    #expect(http.requests.first?.value(forHTTPHeaderField: "Authorization") == "Bearer a1")
+    #expect(try http.body() == ["refreshToken": "r1"])
+  }
+
+  @Test func theSessionStoresNoCookies() {
+    let configuration = URLSessionHTTPClient().session.configuration
+    #expect(configuration.httpCookieStorage == nil)
+    #expect(configuration.httpShouldSetCookies == false)
+  }
+}
