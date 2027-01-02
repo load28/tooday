@@ -482,4 +482,5 @@
 | T459 | [iOS 앱에 네이티브 회원가입 화면을 둔다](T459-ios-signup.md) | 높음 | ✅ 완료 |
 | T460 | [Android 앱에 네이티브 회원가입 화면을 둔다](T460-android-signup.md) | 높음 | ✅ 완료 |
 | T461 | [iOS 앱이 켤 때 최소 버전을 읽고 너무 낡았으면 막는다](T461-ios-minimum-version.md) | 중간 | ✅ 완료 |
+| T462 | [Android 앱이 켤 때 최소 버전을 읽고 너무 낡았으면 막는다](T462-android-minimum-version.md) | 중간 | ✅ 완료 |
 | T463 | [앱 안의 웹 설정이 비밀번호 변경과 계정 삭제를 앱 화면으로 연다](T463-web-account-open.md) | 높음 | ✅ 완료 |

@@ -429,7 +429,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 - **`protocol` 숫자는 1에서 올리지 않는 것이 목표다.** 모양 자체를 바꿔야 할 때만 올리고, 웹은 두 판을 함께 지원한다.
 - **Swift와 Kotlin의 열거형에는 "모르는 값"을 둔다.** 값을 더했을 때 옛 앱이 깨지지 않게 한다.
 - **너무 낡은 앱은 막는다.** `pub.appConfig`의 `minSupportedAppVersion`이 `{ ios, android }`로 플랫폼마다 답한다(T418). 로그인 없이 읽는 공개 조회라 앱이 켤 때 직접 읽는다.
-  값은 BFF의 `BFF_MIN_APP_VERSION_IOS`·`BFF_MIN_APP_VERSION_ANDROID`로 정한다([deployment.md](operations/deployment.md)의 "네이티브 앱의 최소 버전"). 읽지 못하면 막지 않는다. iOS는 켤 때 읽고 막는다([T461](tasks/T461-ios-minimum-version.md)).
+  값은 BFF의 `BFF_MIN_APP_VERSION_IOS`·`BFF_MIN_APP_VERSION_ANDROID`로 정한다([deployment.md](operations/deployment.md)의 "네이티브 앱의 최소 버전"). 읽지 못하면 막지 않는다. iOS와 Android 모두 켤 때 읽고 막는다([T461](tasks/T461-ios-minimum-version.md), [T462](tasks/T462-android-minimum-version.md)).
 - **탈이 난 기능은 웹에서 끈다.** 웹은 바로 배포되므로 부르지 않게 바꾸는 것이 가장 빠르다.
 
 ### 타입을 만드는 때

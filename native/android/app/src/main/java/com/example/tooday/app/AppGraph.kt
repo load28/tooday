@@ -2,6 +2,7 @@ package com.example.tooday.app
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.example.tooday.BuildConfig
 import com.example.tooday.account.AccountApi
 import com.example.tooday.account.AccountSession
 import com.example.tooday.account.KeystoreCipher
@@ -18,7 +19,9 @@ class AppGraph private constructor(context: Context, bffOrigin: String) {
     val worker: ExecutorService = Executors.newSingleThreadExecutor()
     val ender: ExecutorService = Executors.newSingleThreadExecutor()
     val cookieWriter: ExecutorService = Executors.newSingleThreadExecutor()
-    val session = AccountSession(AccountApi(bffOrigin, UrlConnectionHttpClient()), TokenVault(KeystoreCipher(), accountDirectory(context)))
+    val versionChecker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val api = AccountApi(bffOrigin, UrlConnectionHttpClient())
+    val session = AccountSession(api, TokenVault(KeystoreCipher(), accountDirectory(context)))
     private val opener = WebSessionOpener(context, bffOrigin, writeCookies = ::writeCookies)
 
     fun writeCookies() {
@@ -35,6 +38,8 @@ class AppGraph private constructor(context: Context, bffOrigin: String) {
         override fun signOut() = session.signOut()
 
         override fun renewIfExpiring(): SessionRenewal? = session.renewIfExpiring(System.currentTimeMillis())
+
+        override fun isTooOld(): Boolean = AppVersion.isTooOld(BuildConfig.VERSION_NAME, api.minimumAndroidVersion())
     }
 
     companion object {

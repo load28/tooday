@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this), graph.ender) { screen -> show(screen, graph, created) }
         model = created
         created.start()
+        created.checkVersion(graph.versionChecker)
     }
 
     private fun show(screen: Screen, graph: AppGraph, model: AppModel) {
@@ -102,6 +103,12 @@ class MainActivity : ComponentActivity() {
                 showContent(web.webView)
             }
             Screen.Failed -> showContent(failureScreen { model.retry() })
+            Screen.UpdateRequired -> showContent(
+                TextView(this).apply {
+                    setText(R.string.app_update_required)
+                    gravity = Gravity.CENTER
+                },
+            )
         }
     }
 

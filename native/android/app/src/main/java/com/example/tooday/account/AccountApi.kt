@@ -8,16 +8,23 @@ import org.json.JSONObject
 
 data class HttpReply(val status: Int, val body: String)
 
-fun interface HttpClient {
+interface HttpClient {
     @Throws(IOException::class)
     fun post(url: String, headers: Map<String, String>, body: String?): HttpReply
+
+    @Throws(IOException::class)
+    fun get(url: String, headers: Map<String, String>): HttpReply
 }
 
 class UrlConnectionHttpClient(private val timeoutMillis: Int = 30_000) : HttpClient {
-    override fun post(url: String, headers: Map<String, String>, body: String?): HttpReply {
+    override fun post(url: String, headers: Map<String, String>, body: String?): HttpReply = send("POST", url, headers, body)
+
+    override fun get(url: String, headers: Map<String, String>): HttpReply = send("GET", url, headers, null)
+
+    private fun send(method: String, url: String, headers: Map<String, String>, body: String?): HttpReply {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
-            connection.requestMethod = "POST"
+            connection.requestMethod = method
             connection.connectTimeout = timeoutMillis
             connection.readTimeout = timeoutMillis
             connection.useCaches = false
@@ -68,6 +75,21 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) : AccountServi
                 JSONObject().put("name", request.name).put("email", request.email).put("password", request.password).put("signupKey", request.key),
             ),
         )
+
+    fun minimumAndroidVersion(): String? =
+        try {
+            val reply = http.get("$base/trpc/pub.appConfig", mapOf("X-Client" to "native"))
+            if (reply.status !in 200..299) {
+                null
+            } else {
+                JSONObject(reply.body).getJSONObject("result").getJSONObject("data")
+                    .getJSONObject("minSupportedAppVersion").opt("android") as? String
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
 
     override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome =
         try {

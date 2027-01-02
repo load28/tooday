@@ -40,6 +40,10 @@ class AppModelTest {
             return renewal
         }
 
+        var tooOld = false
+
+        override fun isTooOld() = tooOld
+
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) {
             opens += ticket
             if (holdOpen) pendingOpen = done else done(opened)
@@ -247,6 +251,72 @@ class AppModelTest {
         model.showSignUp()
         model.showSignIn()
         assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun blocksATooOldAppWhateverItWasShowing() {
+        probe.signedIn = true
+        model.start()
+        probe.tooOld = true
+        model.checkVersion()
+        assertEquals(Screen.UpdateRequired, model.screen)
+    }
+
+    @Test
+    fun staysBlockedWhenTheStartFinishesAfterTheCheck() {
+        for (signedIn in listOf(false, true)) {
+            probe.signedIn = signedIn
+            probe.tooOld = true
+            val queued = mutableListOf<Runnable>()
+            val deferred = AppModel(probe, { queued += it }, now, now) {}
+            deferred.start()
+            deferred.checkVersion(now)
+            queued.removeAt(0).run()
+            assertEquals("signedIn=$signedIn", Screen.UpdateRequired, deferred.screen)
+        }
+    }
+
+    @Test
+    fun staysBlockedWhenAWebOpeningInFlightFails() {
+        probe.ticket = WebTicketResult.Unavailable
+        val queued = mutableListOf<Runnable>()
+        val deferred = AppModel(probe, { queued += it }, now, now) {}
+        deferred.start()
+        queued.removeAt(0).run()
+        deferred.signedIn()
+        probe.tooOld = true
+        deferred.checkVersion(now)
+        while (queued.isNotEmpty()) queued.removeAt(0).run()
+        assertEquals(1, probe.tickets)
+        assertEquals(Screen.UpdateRequired, deferred.screen)
+    }
+
+    @Test
+    fun asksForNoTicketOnceBlockedAndCannotLeave() {
+        probe.tooOld = true
+        model.checkVersion()
+        model.signedIn()
+        model.showSignUp()
+        model.endSession {}
+        assertEquals(0, probe.tickets)
+        assertEquals(Screen.UpdateRequired, model.screen)
+    }
+
+    @Test
+    fun startsNothingOnceBlocked() {
+        probe.tooOld = true
+        val queued = mutableListOf<Runnable>()
+        val deferred = AppModel(probe, { queued += it }, now, now) {}
+        deferred.checkVersion(now)
+        deferred.start()
+        assertEquals(0, queued.size)
+    }
+
+    @Test
+    fun letsACurrentAppThrough() {
+        model.checkVersion()
+        model.start()
+        assertEquals(Screen.SignIn, model.screen)
     }
 
     @Test
