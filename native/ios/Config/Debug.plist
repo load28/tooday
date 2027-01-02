@@ -9,5 +9,7 @@
 	</dict>
 	<key>WebOrigin</key>
 	<string>$(WEB_ORIGIN)</string>
+	<key>BffOrigin</key>
+	<string>$(BFF_ORIGIN)</string>
 </dict>
 </plist>

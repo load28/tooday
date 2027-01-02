@@ -463,3 +463,4 @@
 | T440 | [T439 지침의 모호한 문장 셋을 고친다](T440-manual-ci-wording.md) | 낮음 | ✅ 완료 |
 | T441 | [리뷰어 지침에 수동 실행의 예외를 적는다](T441-reviewer-manual-run-exception.md) | 낮음 | ✅ 완료 |
 | T442 | [iOS 앱이 세션을 한 곳에서 갱신하고 갱신 키를 먼저 적는다](T442-ios-account-session.md) | 높음 | ✅ 완료 |
+| T444 | [iOS 앱에 BFF 주소 설정과 네이티브 로그인 화면을 둔다](T444-ios-login-screen.md) | 높음 | ✅ 완료 |

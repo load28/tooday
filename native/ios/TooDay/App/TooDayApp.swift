@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct TooDayApp: App {
-  private let webOrigin = configuredWebOrigin()
+  private let webOrigin = configuredOrigin(key: "WebOrigin")
 
   var body: some Scene {
     WindowGroup {
@@ -11,10 +11,10 @@ struct TooDayApp: App {
   }
 }
 
-private func configuredWebOrigin() -> WebOrigin {
-  let value = Bundle.main.object(forInfoDictionaryKey: "WebOrigin") as? String ?? ""
+func configuredOrigin(key: String, in bundle: Bundle = .main) -> WebOrigin {
+  let value = bundle.object(forInfoDictionaryKey: key) as? String ?? ""
   guard let origin = WebOrigin(configuration: value) else {
-    fatalError("WEB_ORIGIN must be an https origin, or http://localhost in Debug: \(value)")
+    fatalError("\(key) must be an https origin, or http://localhost in Debug: \(value)")
   }
   return origin
 }
