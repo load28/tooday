@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SignUpFormTest {
-    private val supply = ArrayDeque(listOf("k-1", "k-2", "k-3"))
+    private val supply = ArrayDeque((1..10).map { "k-$it" })
     private val form = SignUpForm { supply.removeFirst() }
 
     @Test
