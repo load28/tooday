@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
     var webTicket: () async -> WebTicketResult
     var openWebSession: (String) async -> Bool
     var signOut: () async -> Void
+    var renewIfExpiring: () async -> SessionRenewal?
   }
 
   enum Renewal: String, Encodable {
@@ -52,6 +53,13 @@ final class AppModel: ObservableObject {
         return StatusResult(status: "ended")
       },
     ]
+  }
+
+  func cameToForeground() async {
+    guard screen == .web || screen == .failed else { return }
+    if await account.renewIfExpiring() == .signedOut, screen == .web || screen == .failed {
+      screen = .signIn
+    }
   }
 
   func renewWebSession() async throws -> Renewal {
@@ -100,6 +108,7 @@ final class AppModel: ObservableObject {
       return
     }
     screen = await account.isSignedIn() ? .web : .signIn
+    await cameToForeground()
   }
 
   func signedIn() async {
@@ -136,7 +145,8 @@ extension AppModel.Account {
       signIn: { try await session.signIn(email: $0, password: $1) },
       webTicket: { await session.webTicket() },
       openWebSession: { ticket in await opener?.open(ticket: ticket) ?? false },
-      signOut: { await session.signOut() }
+      signOut: { await session.signOut() },
+      renewIfExpiring: { await session.renewIfExpiring(now: Date()) }
     )
   }
 }
