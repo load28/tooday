@@ -296,15 +296,15 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 `allowBackup=false`는 [Android 12 이상의 기기 간 이전을 막지 않는다](https://developer.android.com/about/versions/12/behavior-changes-12#backup-restore). 그래서 WebView 쿠키(`app_webview`)도 새 기기로 옮겨질 수 있다. a4에서 `dataExtractionRules`로 막는다.
 
 1. `bun run dev`로 웹과 BFF를 띄운다.
-2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`으로 에뮬레이터의 `localhost:3000`을 맥의 웹에 잇는다.
+2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`과 `adb reverse tcp:3002 tcp:3002`로 에뮬레이터의 `localhost:3000`(웹)과 `localhost:3002`(BFF)를 맥에 잇는다. debug는 평문 HTTP를 `localhost`에만 허용해 `10.0.2.2`로는 안 된다.
 3. `native/android`에서 `./gradlew installDebug`로 깔고 앱을 연다. 명령마다 `JAVA_HOME`(JDK 17)과 `ANDROID_HOME`을 준다.
 
-| 빌드 | `WEB_ORIGIN`(`BuildConfig`) | 평문 HTTP |
-| --- | --- | --- |
-| debug | `http://localhost:3000` | `src/debug`의 network security config가 `localhost`에만 허용한다 |
-| release | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 | 허용하지 않는다(대상 API 28부터의 기본값) |
+| 빌드 | `WEB_ORIGIN`(`BuildConfig`) | `BFF_ORIGIN`(`BuildConfig`) | 평문 HTTP |
+| --- | --- | --- | --- |
+| debug | `http://localhost:3000` | `http://localhost:3002` | `src/debug`의 network security config가 `localhost`에만 허용한다 |
+| release | `https://app.example.com` | `https://api.example.com`. 둘 다 출시 전에 실제 값으로 바꾼다 | 허용하지 않는다(대상 API 28부터의 기본값) |
 
-- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다.
+- `WEB_ORIGIN`과 `BFF_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다. `BFF_ORIGIN`은 앱이 로그인하고 표를 받는 BFF다(T449, T454).
 - 주소의 출처는 WebView가 준 `WebResourceRequest.url`(`android.net.Uri`)의 스킴, 호스트, 포트로 만든다. `java.net.URI`는 `?q=a|b`, `#a#b` 같은 WebView의 올바른 주소를 읽지 못해 쓰지 않는다. 설정값 `WEB_ORIGIN`만 `java.net.URI`로 엄격하게 읽는다.
 - 표를 내는 숨은 WebView(a5)는 `WebShell`과 `LinkPolicy`를 다시 쓰지 않고 자기 정책을 갖는다.
 - `addWebMessageListener`가 없거나 WebView 패키지가 없으면 웹을 열지 않고 업데이트 화면을 보인다. 버튼은 지금 WebView 패키지의 Play 페이지를 연다.

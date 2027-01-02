@@ -1,0 +1,36 @@
+package com.example.tooday.app
+
+import android.content.Context
+import com.example.tooday.account.AccountApi
+import com.example.tooday.account.AccountSession
+import com.example.tooday.account.KeystoreCipher
+import com.example.tooday.account.TokenVault
+import com.example.tooday.account.UrlConnectionHttpClient
+import com.example.tooday.account.WebSessionOpener
+import com.example.tooday.account.WebTicketResult
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+class AppGraph private constructor(context: Context, bffOrigin: String) {
+    val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    val session = AccountSession(AccountApi(bffOrigin, UrlConnectionHttpClient()), TokenVault(KeystoreCipher(), accountDirectory(context)))
+    private val opener = WebSessionOpener(context, bffOrigin)
+
+    val account = object : AppAccount {
+        override fun isSignedIn() = session.isSignedIn
+
+        override fun webTicket(): WebTicketResult = session.webTicket()
+
+        override fun openWebSession(ticket: String, done: (Boolean) -> Unit) = opener.open(ticket, done)
+    }
+
+    companion object {
+        @Volatile private var shared: AppGraph? = null
+
+        fun of(context: Context, bffOrigin: String): AppGraph =
+            shared ?: synchronized(this) { shared ?: AppGraph(context.applicationContext, bffOrigin).also { shared = it } }
+
+        fun accountDirectory(context: Context): File = File(context.noBackupFilesDir, "account")
+    }
+}

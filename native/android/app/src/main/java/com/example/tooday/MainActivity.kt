@@ -10,35 +10,91 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.example.tooday.account.LoginView
+import com.example.tooday.app.AppGraph
+import com.example.tooday.app.AppModel
+import com.example.tooday.app.Screen
 import com.example.tooday.links.WebOrigin
 import com.example.tooday.webshell.ShellGate
 import com.example.tooday.webshell.WebShell
 
 class MainActivity : ComponentActivity() {
+    private lateinit var container: FrameLayout
+    private var shell: WebShell? = null
+    private var model: AppModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        container = safeAreaContainer()
+        setContentView(container)
 
         val gate = ShellGate.decide(WebViewCompat.getCurrentWebViewPackage(this)?.packageName) {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }
-        val content = when (gate) {
-            ShellGate.Open -> WebShell(this, configuredWebOrigin(), openExternally = ::openExternally).also { it.start() }.webView
-            is ShellGate.UpdateWebView -> updateWebViewScreen(gate.webViewPackageName)
+        when (gate) {
+            ShellGate.Open -> startApp()
+            is ShellGate.UpdateWebView -> showContent(updateWebViewScreen(gate.webViewPackageName))
         }
-        setContentView(safeAreaContainer(content))
     }
 
-    private fun safeAreaContainer(content: View): View =
+    override fun onDestroy() {
+        model?.close()
+        super.onDestroy()
+    }
+
+    private fun startApp() {
+        val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url)
+        lateinit var created: AppModel
+        created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this)) { screen -> show(screen, graph, created) }
+        model = created
+        created.start()
+    }
+
+    private fun show(screen: Screen, graph: AppGraph, model: AppModel) {
+        if (screen != Screen.Web) shell = null
+        when (screen) {
+            Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
+            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
+            Screen.Web -> {
+                val web = shell ?: WebShell(this, configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"), openExternally = ::openExternally)
+                    .also { shell = it; it.start() }
+                showContent(web.webView)
+            }
+            Screen.Failed -> showContent(failureScreen { model.retry() })
+        }
+    }
+
+    private fun showContent(content: View) {
+        container.removeAllViews()
+        container.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun failureScreen(retry: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(TextView(context).apply {
+                setText(R.string.app_connection_failed)
+                gravity = Gravity.CENTER
+            })
+            addView(Button(context).apply {
+                setText(R.string.app_retry)
+                setOnClickListener { retry() }
+            })
+        }
+
+    private fun safeAreaContainer(): FrameLayout =
         FrameLayout(this).apply {
-            addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val area = insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or
@@ -74,9 +130,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun configuredWebOrigin(): WebOrigin =
-        WebOrigin.fromConfiguration(BuildConfig.WEB_ORIGIN, allowLocalhost = BuildConfig.DEBUG)
-            ?: error("WEB_ORIGIN must be an https origin, or http://localhost in debug: ${BuildConfig.WEB_ORIGIN}")
+    private fun configuredOrigin(value: String, name: String): WebOrigin =
+        WebOrigin.fromConfiguration(value, allowLocalhost = BuildConfig.DEBUG)
+            ?: error("$name must be an https origin, or http://localhost in debug: $value")
 
     private fun playStorePage(packageName: String): Uri =
         Uri.parse("https://play.google.com/store/apps/details?id=$packageName")

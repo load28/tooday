@@ -26,6 +26,7 @@ class MainActivityTest {
 
     @Before
     fun setUp() {
+        signInForTest()
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -33,6 +34,7 @@ class MainActivityTest {
     fun tearDown() {
         withActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         scenario.close()
+        signOutForTest()
     }
 
     private fun <T> withActivity(block: (MainActivity) -> T): T {
@@ -41,7 +43,10 @@ class MainActivityTest {
         return result.get()
     }
 
-    private fun webView(): WebView = withActivity { checkNotNull(it.window.decorView.findWebView()) }
+    private fun webView(): WebView {
+        eventually("the web screen") { withActivity { it.window.decorView.findWebView() } != null }
+        return withActivity { checkNotNull(it.window.decorView.findWebView()) }
+    }
 
     private fun rootInsets(type: Int): Insets =
         withActivity { ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(type) ?: Insets.NONE }
