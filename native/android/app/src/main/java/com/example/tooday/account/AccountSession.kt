@@ -68,13 +68,17 @@ class AccountSession(
             }
         }
         if (!owner) return future.join()
-        val result = try {
-            renewOnce(started)
-        } catch (error: RuntimeException) {
-            SessionRenewal.Unavailable
+        var result = SessionRenewal.Unavailable
+        try {
+            result = renewOnce(started)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+            result = SessionRenewal.Unavailable
+        } finally {
+            synchronized(lock) { if (renewing?.second === future) renewing = null }
+            future.complete(result)
         }
-        synchronized(lock) { if (renewing?.second === future) renewing = null }
-        future.complete(result)
         return result
     }
 

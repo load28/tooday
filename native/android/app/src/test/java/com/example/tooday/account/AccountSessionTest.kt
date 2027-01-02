@@ -19,7 +19,13 @@ import org.junit.Test
 
 class AccountSessionTest {
     private class PlainCipher : SecretCipher {
-        override fun encrypt(plain: ByteArray) = plain
+        @Volatile var failWrites = false
+
+        override fun encrypt(plain: ByteArray): ByteArray {
+            if (failWrites) throw java.io.IOException("disk full")
+            return plain
+        }
+
         override fun decrypt(sealed: ByteArray) = sealed
     }
 
@@ -33,6 +39,8 @@ class AccountSessionTest {
         var onRefresh: (Int) -> Unit = {}
         var refreshGate: CountDownLatch? = null
         val waiting = AtomicInteger()
+        var gatePerCall = false
+        val callGates = CopyOnWriteArrayList<CountDownLatch>()
         var onLogout: () -> Unit = {}
         var ticketGate: CountDownLatch? = null
         val ticketWaiting = AtomicInteger()
@@ -42,6 +50,12 @@ class AccountSessionTest {
         override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome {
             refreshes += refreshToken to refreshKey
             onRefresh(refreshes.size)
+            if (gatePerCall) {
+                val gate = CountDownLatch(1)
+                callGates += gate
+                waiting.incrementAndGet()
+                gate.await(10, TimeUnit.SECONDS)
+            }
             refreshGate?.let {
                 waiting.incrementAndGet()
                 it.await(10, TimeUnit.SECONDS)
@@ -65,7 +79,8 @@ class AccountSessionTest {
     }
 
     private val directory: File = Files.createTempDirectory("session").toFile()
-    private val vault = TokenVault(PlainCipher(), directory)
+    private val cipher = PlainCipher()
+    private val vault = TokenVault(cipher, directory)
     private val api = FakeService()
     private val old = AppTokens("a1", "r1")
     private val new = AppTokens("a2", "r2")
@@ -184,7 +199,7 @@ class AccountSessionTest {
         val first = thread { results += session.renew() }
         waitFor { api.waiting.get() == 1 }
         val second = thread { results += session.renew() }
-        Thread.sleep(100)
+        waitFor { second.state == Thread.State.WAITING || second.state == Thread.State.TIMED_WAITING }
         api.refreshGate!!.countDown()
         first.join(5_000)
         second.join(5_000)
@@ -307,6 +322,88 @@ class AccountSessionTest {
         waitFor { api.ticketWaiting.get() == 1 }
         session.signOut()
         api.ticketGate!!.countDown()
+        asking.join(5_000)
+        assertEquals(WebTicketResult.SignedOut, result)
+    }
+
+    @Test
+    fun aVaultFailureEndsTheRenewalAsUnavailableAndFreesTheNextOne() {
+        vault.save(old)
+        api.refreshAnswers += listOf(RefreshOutcome.Renewed(new), RefreshOutcome.Renewed(new))
+        val session = session()
+        cipher.failWrites = true
+        assertEquals(SessionRenewal.Unavailable, session.renew())
+        cipher.failWrites = false
+        var second: SessionRenewal? = null
+        val again = thread { second = session.renew() }
+        again.join(5_000)
+        assertFalse(again.isAlive)
+        assertEquals(SessionRenewal.Renewed, second)
+    }
+
+    @Test
+    fun aTicketFromBeforeASignOutAndANewSignInIsNotHandedOut() {
+        vault.save(old)
+        api.ticketAnswers += listOf({ throw AccountApiException.Rejected(401, "UNAUTHORIZED") }, { "new-account-ticket" })
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.loginResult = { AppTokens("b1", "s1") }
+        api.refreshGate = CountDownLatch(1)
+        val session = session()
+        var result: WebTicketResult? = null
+        val asking = thread { result = session.webTicket() }
+        waitFor { api.waiting.get() == 1 }
+        session.signOut()
+        session.signIn("other", "p")
+        api.refreshGate!!.countDown()
+        asking.join(5_000)
+        assertEquals(WebTicketResult.SignedOut, result)
+        assertEquals(listOf("a1"), api.tickets.toList())
+    }
+
+    @Test
+    fun anOldRenewalFinishingDoesNotFreeTheNewOne() {
+        vault.save(old)
+        api.refreshAnswers += listOf(RefreshOutcome.Renewed(new), RefreshOutcome.Renewed(AppTokens("b2", "s2")), RefreshOutcome.Renewed(new))
+        api.loginResult = { AppTokens("b1", "s1") }
+        api.gatePerCall = true
+        val session = session()
+        val oldRenewal = thread { session.renew() }
+        waitFor { api.callGates.size == 1 }
+        session.signIn("other", "p")
+        val newRenewal = thread { session.renew() }
+        waitFor { api.callGates.size == 2 }
+        api.callGates[0].countDown()
+        oldRenewal.join(5_000)
+        var joined: SessionRenewal? = null
+        val third = thread { joined = session.renew() }
+        waitFor { third.state == Thread.State.WAITING || third.state == Thread.State.TIMED_WAITING || api.callGates.size == 3 }
+        api.callGates.forEach { it.countDown() }
+        newRenewal.join(5_000)
+        third.join(5_000)
+        assertEquals(SessionRenewal.Renewed, joined)
+        assertEquals(2, api.refreshes.size)
+    }
+
+    @Test
+    fun aSecondTicketAskedBeforeASignOutIsNotHandedOut() {
+        vault.save(old)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        api.ticketAnswers += listOf(
+            { throw AccountApiException.Rejected(401, "UNAUTHORIZED") },
+            {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                "ticket"
+            },
+        )
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        val session = session()
+        var result: WebTicketResult? = null
+        val asking = thread { result = session.webTicket() }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        session.signOut()
+        release.countDown()
         asking.join(5_000)
         assertEquals(WebTicketResult.SignedOut, result)
     }
