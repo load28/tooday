@@ -468,4 +468,5 @@
 | T445 | [iOS 앱이 켤 때 로그인 화면과 웹 중 하나를 고르고, 로그인하면 웹 세션을 만든다](T445-ios-app-flow.md) | 높음 | ✅ 완료 |
 | T446 | [Android 앱이 토큰을 Keystore 키로 암호화해 둔다](T446-android-token-vault.md) | 높음 | ✅ 완료 |
 | T447 | [iOS 앱이 웹의 session.renew와 session.end에 답한다](T447-ios-session-handlers.md) | 높음 | ✅ 완료 |
+| T448 | [iOS 앱이 앞으로 나올 때 끝나 가는 앱 세션을 갱신한다](T448-ios-foreground-renewal.md) | 높음 | ✅ 완료 |
 | T449 | [Android 앱이 BFF의 인증 API를 부르는 클라이언트를 둔다](T449-android-account-api.md) | 높음 | ✅ 완료 |
