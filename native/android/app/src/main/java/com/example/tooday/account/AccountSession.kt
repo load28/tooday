@@ -75,8 +75,8 @@ class AccountSession(
     }
 
     fun changePassword(current: String, new: String) {
-        val started = synchronized(lock) { generation }
-        val tokens = authorized(started) { api.changePassword(it, current, new) }
+        val (started, held) = synchronized(lock) { generation to vault.tokens() }
+        val tokens = authorized(started, held) { api.changePassword(it, current, new) }
         val adopted = synchronized(lock) {
             if (started != generation) {
                 false
@@ -94,8 +94,8 @@ class AccountSession(
     }
 
     fun deleteAccount(password: String) {
-        val started = synchronized(lock) { generation }
-        authorized(started) { api.deleteAccount(it, password) }
+        val (started, held) = synchronized(lock) { generation to vault.tokens() }
+        authorized(started, held) { api.deleteAccount(it, password) }
         synchronized(lock) {
             if (started == generation) {
                 startNewSession()
@@ -104,8 +104,8 @@ class AccountSession(
         }
     }
 
-    private fun <T> authorized(started: Int, operation: (String) -> T): T {
-        val tokens = vault.tokens() ?: throw AccountSignedOutException()
+    private fun <T> authorized(started: Int, held: AppTokens?, operation: (String) -> T): T {
+        val tokens = held ?: throw AccountSignedOutException()
         try {
             return operation(tokens.accessToken)
         } catch (error: AccountApiException.Rejected) {
