@@ -1,0 +1,23 @@
+import SwiftUI
+
+struct RootView: View {
+  @ObservedObject var model: AppModel
+  let webOrigin: WebOrigin
+  let openExternally: (URL) -> Void
+
+  var body: some View {
+    switch model.screen {
+    case .starting, .openingWeb:
+      ProgressView()
+    case .signIn:
+      LoginView(model: model.login) { Task { await model.signedIn() } }
+    case .web:
+      WebShellView(webOrigin: webOrigin, openExternally: openExternally)
+    case .failed:
+      VStack(spacing: 16) {
+        Text("연결하지 못했어요.")
+        Button("다시 시도") { Task { await model.retry() } }
+      }
+    }
+  }
+}
