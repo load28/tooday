@@ -5,9 +5,17 @@ struct WebShellView: UIViewRepresentable {
   let webOrigin: WebOrigin
   let openExternally: (URL) -> Void
   var handlers: [BridgeHandler] = []
+  var onCrash: () -> Bool = { true }
+  var onLoadFailure: () -> Void = {}
 
   func makeCoordinator() -> WebShell {
-    WebShell(webOrigin: webOrigin, openExternally: openExternally, handlers: handlers)
+    WebShell(
+      webOrigin: webOrigin,
+      openExternally: openExternally,
+      handlers: handlers,
+      onCrash: onCrash,
+      onLoadFailure: onLoadFailure
+    )
   }
 
   func makeUIView(context: Context) -> WKWebView {

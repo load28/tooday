@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
   }
 
   static let renewCooldown: TimeInterval = 60
+  static let crashWindow: TimeInterval = 60
 
   @Published private(set) var screen: Screen = .starting {
     didSet {
@@ -74,6 +75,7 @@ final class AppModel: ObservableObject {
   private var accountAnswer: CheckedContinuation<AccountOutcome, Never>?
   private var accountRun = 0
   private var webOpens = 0
+  private var lastCrash: Date?
 
   init(account: Account, now: @escaping () -> Date = Date.init) {
     self.account = account
@@ -258,6 +260,23 @@ final class AppModel: ObservableObject {
 
   func signedIn() async {
     await openWeb()
+  }
+
+  func webCrashed() -> Bool {
+    guard screen == .web else { return false }
+    let time = now()
+    if let lastCrash, time.timeIntervalSince(lastCrash) < Self.crashWindow {
+      self.lastCrash = nil
+      screen = .failed
+      return false
+    }
+    lastCrash = time
+    if accountAnswer != nil, !accountBusy { finishAccount(.cancelled) }
+    return true
+  }
+
+  func webFailedToLoad() {
+    if screen == .web { screen = .failed }
   }
 
   func retry() async {

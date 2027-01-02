@@ -6,8 +6,16 @@ final class WebShell: NSObject, WKNavigationDelegate {
   private let webOrigin: WebOrigin
   private let policy: LinkPolicy
   private let openExternally: (URL) -> Void
+  private let onCrash: () -> Bool
+  private let onLoadFailure: () -> Void
 
-  init(webOrigin: WebOrigin, openExternally: @escaping (URL) -> Void, handlers: [BridgeHandler]) {
+  init(
+    webOrigin: WebOrigin,
+    openExternally: @escaping (URL) -> Void,
+    handlers: [BridgeHandler],
+    onCrash: @escaping () -> Bool = { true },
+    onLoadFailure: @escaping () -> Void = {}
+  ) {
     let transport = WebViewTransport(webOrigin: webOrigin, dispatcher: Dispatcher(handlers: handlers))
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
@@ -22,6 +30,8 @@ final class WebShell: NSObject, WKNavigationDelegate {
     self.webOrigin = webOrigin
     policy = LinkPolicy(webOrigin: webOrigin)
     self.openExternally = openExternally
+    self.onCrash = onCrash
+    self.onLoadFailure = onLoadFailure
     super.init()
     webView.navigationDelegate = self
   }
@@ -52,6 +62,24 @@ final class WebShell: NSObject, WKNavigationDelegate {
       decisionHandler(.cancel)
     }
   }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard onCrash() else { return }
+    if webView.url == nil { start() } else { webView.reload() }
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if !Self.isInterruption(error) { onLoadFailure() }
+  }
+
+  private static func isInterruption(_ error: Error) -> Bool {
+    let error = error as NSError
+    return (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled)
+      || (error.domain == webKitErrorDomain && error.code == frameLoadInterruptedByPolicyChange)
+  }
+
+  private static let webKitErrorDomain = "WebKitErrorDomain"
+  private static let frameLoadInterruptedByPolicyChange = 102
 }
 
 extension LinkFrame {
