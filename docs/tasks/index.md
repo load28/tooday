@@ -458,6 +458,7 @@
 | T435 | [로그아웃하면 앱에 session.end로 알린다](T435-logout-session-end.md) | 높음 | ✅ 완료 |
 | T436 | [iOS 앱이 토큰을 Keychain에 두고 다시 깐 뒤에는 지운다](T436-ios-token-vault.md) | 높음 | ✅ 완료 |
 | T437 | [iOS·Android 네이티브 테스트를 CI에서 빼고 로컬로 대신한다](T437-skip-ios-ci.md) | 중간 | ✅ 완료 |
+| T438 | [iOS 앱이 BFF의 인증 API를 부르는 클라이언트를 둔다](T438-ios-account-api.md) | 높음 | ✅ 완료 |
 | T439 | [CI 수동 실행을 PR마다 하지 않고 묶어서 줄인다](T439-group-manual-ci.md) | 중간 | ✅ 완료 |
 | T440 | [T439 지침의 모호한 문장 셋을 고친다](T440-manual-ci-wording.md) | 낮음 | ✅ 완료 |
 | T441 | [리뷰어 지침에 수동 실행의 예외를 적는다](T441-reviewer-manual-run-exception.md) | 낮음 | ✅ 완료 |
