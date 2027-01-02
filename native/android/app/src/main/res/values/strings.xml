@@ -3,4 +3,16 @@
     <string name="app_name">TooDay</string>
     <string name="update_webview_message">TooDay를 열려면 Android System WebView를 업데이트해야 합니다.</string>
     <string name="update_webview_button">업데이트</string>
+    <string name="login_title">로그인</string>
+    <string name="login_email">이메일</string>
+    <string name="login_password">비밀번호</string>
+    <string name="login_submit">로그인</string>
+    <string name="login_email_required">이메일을 입력해 주세요.</string>
+    <string name="login_email_too_long">이메일은 %1$d자 이하로 입력해 주세요.</string>
+    <string name="login_password_required">비밀번호를 입력해 주세요.</string>
+    <string name="login_password_too_long">비밀번호는 %1$d자 이하로 입력해 주세요.</string>
+    <string name="login_invalid_credentials">이메일 또는 비밀번호가 올바르지 않습니다.</string>
+    <string name="login_rate_limited">시도가 너무 많아요. 잠시 후 다시 시도해 주세요.</string>
+    <string name="login_server_busy">지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.</string>
+    <string name="login_unexpected">문제가 발생했습니다. 잠시 후 다시 시도해 주세요.</string>
 </resources>
