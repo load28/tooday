@@ -113,18 +113,19 @@ main에 머지된 뒤와 수동 실행(`workflow_dispatch`) 때 돈다([T427](ta
   - 로컬에서 검사할 수 없는 곳(`deploy/**`, `.github/**`, `scripts/ci/**`, Dockerfile — kustomize·helm·terraform·Docker 빌드가
     필요하다)을 바꾼 PR도 로컬에서 되는 검사(바꾼 곳의 `scripts` 테스트, `bun scripts/ci/check-pr-workflow-keys.ts .github/workflows`)와
     리뷰로 머지한다. CI로만 볼 수 있는 부분은 머지 뒤 main 푸시의 CI(`test.yml`, `security.yml`)가 본다.
-  - 이런 PR이 여럿이면 잇달아 머지하고 main CI를 한 번 본다. 새 푸시가 앞선 실행을 취소하므로(`cancel-in-progress`) 마지막 실행 하나가
-    묶음 전체를 본다. 빨가면 다음 머지보다 먼저 고친다.
+  - 이런 PR이 여럿이면 잇달아 머지하고 main CI를 한 번 본다. 머지마다 main CI가 끝나기를 기다리지 않는다. 새 푸시가 앞선 실행을
+    취소하므로(`cancel-in-progress`) 묶음의 마지막 머지 뒤 실행 하나가 묶음 전체를 본다. 그 결과가 빨가면 다음 머지보다 먼저 고친다.
   - 네이티브 워크플로(iOS `native.yml`, Android `native-android.yml`)는 시뮬레이터·에뮬레이터 테스트가 오래 걸려 main 푸시에서도 돌지 않고
     수동 실행만 남는다([T437](tasks/T437-skip-ios-ci.md)). 로컬의 iOS·Android 검사가 대신한다. CI로 볼 필요가 있으면 PR마다가 아니라
     회차 끝에 main에서 한 번 돌린다(`gh workflow run native.yml --ref main`).
-  - 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 main 푸시로만 돈다(OIDC 신뢰가 main만 허용한다). `images.yml`을 바꿨으면
+  - 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 main에서만 돈다. main 푸시와 main의 수동 실행이다(OIDC 신뢰가 main만 허용한다). `images.yml`을 바꿨으면
     main CI에서 `test.yml`의 `images` job을 본다.
-  - 수동 실행이 꼭 PR 전에 필요하다고 판단되면(되돌리기 어려운 배포 설정 등) 그 까닭을 태스크 문서에 적고 묶음에서 한 번만 돌린다.
+  - 수동 실행이 꼭 머지 전에 필요하다고 판단되면(되돌리기 어려운 배포 설정 등) 그 까닭을 태스크 문서에 적고, 그 PR 브랜치에서 한 번만
+    돌린다(`gh workflow run <워크플로> --ref <브랜치>`). 묶음 브랜치는 만들지 않는다([T439](tasks/T439-group-manual-ci.md)).
 - Dependabot PR도 PR에서는 비밀값 검사만 돈다. 머지 전에 바뀐 생태계에 맞는 로컬 검사를 돌리고, CI로만 볼 수 있는 것은 main CI가 본다.
   검사 절차상 PR마다 돌아야 할 검사가 새로 생기면 `secrets.yml`처럼 PR 트리거를 둔다.
 - 머지 조건: 필수 지적 없음, 로컬 검사 통과(태스크 문서에 결과), PR의 비밀값 검사 초록, 충돌 없음.
-- 머지 뒤 main의 CI를 확인한다. 빨가면 다음 머지보다 먼저 고친다.
+- 머지 뒤 main의 CI는 묶음의 마지막 머지 뒤에 확인한다. 빨가면 다음 머지보다 먼저 고친다.
 
 ### 테스트와 변이
 
@@ -182,7 +183,7 @@ main에 머지된 뒤와 수동 실행(`workflow_dispatch`) 때 돈다([T427](ta
   코디네이터에게만 돌려준다. 코멘트에는 고쳐야 할 동작만 적는다.
 - 머지는 코디네이터가 지시했을 때만 한다. "검사와 CI"의 머지 조건을 채울 때 squash 머지한다.
 - squash 제목과 본문은 리뷰가 직접 정한다. 제목 끝에 태스크 번호를 넣고, 작성자는 load28, attribution 줄은 없다.
-- 머지하면 해시를 바로 보고하고 main CI도 확인해 보고한다.
+- 머지하면 해시를 바로 보고하고 그때의 main CI 상태를 적는다. main CI가 끝나기를 기다리지 않는다.
 
 ## 보고
 
