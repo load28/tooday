@@ -18,13 +18,8 @@ iOS의 T464와 같은 자리다. `account.open`(T463)의 Android 화면이 쓸 �
 
 ## 완료 기준
 
-<<<<<<< HEAD
-- [x] `AccountApiTest`(요청 모양, 토큰 없는 답, 거절 코드, 삭제), `AccountSessionTest`의 계정 명령 시험 15건
-- [x] JVM 시험 전체, `compileDebugAndroidTestKotlin`, `lintDebug`, `assembleDebug`, `assembleRelease` 통과. 이번 변경은 JVM에서 도는 세션 코드뿐이라 에뮬레이터 시험은 돌리지 않았다. 변이 일곱(변경·삭제의 새 세대, 세대 확인 둘, 다시 보낼 때 세대 확인, 두 번째 401, 버린 토큰 폐기)이 잡혔다
-=======
 - [x] `AccountApiTest`(요청 모양, 토큰 없는 답, 거절 코드, 삭제), `AccountSessionTest`의 계정 명령 시험 16건
 - [x] JVM 시험 전체, `compileDebugAndroidTestKotlin`, `lintDebug`, `assembleDebug`, `assembleRelease` 통과. 이번 변경은 JVM에서 도는 세션 코드뿐이라 에뮬레이터 시험은 돌리지 않았다. 변이 여덟(변경·삭제의 새 세대, 세대 확인 둘, 갱신 전 세대 확인, 다시 보낼 때 세대 확인, 두 번째 401, 버린 토큰 폐기)이 잡혔다
->>>>>>> origin/main
 
 ## 대화 기록
 
