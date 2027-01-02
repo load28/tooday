@@ -2,8 +2,12 @@ import {
   type NativeMethod,
   type NativeParams,
   type NativeResult,
+  type NativeToWebEvent,
+  type NativeToWebParams,
   nativeAnswerSchema,
   nativeMethods,
+  nativeToWebEventSchema,
+  nativeToWebEvents,
   type WebToNativeEvent,
   type WebToNativeParams,
 } from '@tooday/shared';
@@ -51,8 +55,11 @@ export class NativeClosedError extends Error {
 export interface NativeBridge {
   call<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>>;
   notify<E extends WebToNativeEvent>(event: E, params: WebToNativeParams<E>): void;
+  on<E extends NativeToWebEvent>(event: E, handler: (params: NativeToWebParams<E>) => void): () => void;
   close(): void;
 }
+
+type EventHandlers = { [E in NativeToWebEvent]: Set<(params: NativeToWebParams<E>) => void> };
 
 interface Waiting {
   answer(message: unknown): void;
@@ -71,11 +78,23 @@ function parseJson(text: string): unknown {
 
 export function createNativeBridge(transport: NativeTransport): NativeBridge {
   const waiting = new Map<string, Waiting>();
+  const handlers: EventHandlers = { 'tab.selected': new Set(), 'back.pressed': new Set(), 'layout.changed': new Set() };
   let closed = false;
+
+  function hear<E extends NativeToWebEvent>(event: E, params: unknown) {
+    const parsed = v.safeParse(nativeToWebEvents[event], params);
+    if (!parsed.success) return;
+    for (const handler of [...handlers[event]]) (handler as (params: unknown) => void)(parsed.output);
+  }
 
   const stopListening = transport.listen((text) => {
     const message = parseJson(text);
-    if (v.is(addressedSchema, message)) waiting.get(message.id)?.answer(message);
+    if (v.is(addressedSchema, message)) {
+      waiting.get(message.id)?.answer(message);
+      return;
+    }
+    if (!v.is(nativeToWebEventSchema, message) || !Object.hasOwn(nativeToWebEvents, message.method)) return;
+    hear(message.method as NativeToWebEvent, message.params);
   });
 
   function call<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>> {
@@ -115,7 +134,14 @@ export function createNativeBridge(transport: NativeTransport): NativeBridge {
 
   return {
     call,
-    notify: (event, params) => transport.send(JSON.stringify({ jsonrpc: '2.0', method: event, params })),
+    notify: (event, params) => {
+      if (!closed) transport.send(JSON.stringify({ jsonrpc: '2.0', method: event, params }));
+    },
+    on: (event, handler) => {
+      const set = handlers[event] as Set<typeof handler>;
+      set.add(handler);
+      return () => void set.delete(handler);
+    },
     close: () => {
       if (closed) return;
       closed = true;

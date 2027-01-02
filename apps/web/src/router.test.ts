@@ -156,6 +156,33 @@ it('쿠키가 바뀌면 앱에 cookies.changed를 알린다 (T457)', async () =>
   expect(event).toEqual({ jsonrpc: '2.0', method: 'cookies.changed', params: {} });
 });
 
+it('앱이 누른 탭으로 가고, 이미 그 탭의 첫 화면이면 가지 않는다 (T475)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+  const router = getRouter();
+  const navigate = vi.spyOn(router, 'navigate').mockResolvedValue();
+  const at = (pathname: string) => {
+    router.latestLocation = { pathname } as typeof router.latestLocation;
+  };
+  at('/today');
+  const { id } = JSON.parse(postMessage.mock.calls[0]?.[0] ?? '');
+  const send = (message: unknown) => host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify(message) }));
+  send({ jsonrpc: '2.0', id, result: { protocol: 1, capabilities: [] } });
+  await router.options.context.nativeConnection;
+  await Promise.resolve();
+
+  send({ jsonrpc: '2.0', method: 'tab.selected', params: { tab: 'projects' } });
+  expect(navigate).toHaveBeenLastCalledWith({ to: '/projects' });
+
+  at('/projects');
+  send({ jsonrpc: '2.0', method: 'tab.selected', params: { tab: 'projects' } });
+  expect(navigate).toHaveBeenCalledTimes(1);
+});
+
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {
   const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
