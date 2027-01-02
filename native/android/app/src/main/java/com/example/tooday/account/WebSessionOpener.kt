@@ -3,7 +3,6 @@ package com.example.tooday.account
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -15,6 +14,7 @@ class WebSessionOpener(
     private val context: Context,
     bffOrigin: String,
     private val timeoutMillis: Long = 10_000,
+    private val writeCookies: () -> Unit = {},
 ) {
     val target: String = WebSessionLoad.target(bffOrigin)
     private val main = Handler(Looper.getMainLooper())
@@ -34,7 +34,7 @@ class WebSessionOpener(
                 webView.stopLoading()
                 webView.webViewClient = WebViewClient()
                 webView.destroy()
-                if (outcome) CookieManager.getInstance().flush()
+                if (outcome) writeCookies()
                 done(outcome)
             }
         }

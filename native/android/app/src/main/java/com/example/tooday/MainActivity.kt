@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -32,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var container: FrameLayout
     private var shell: WebShell? = null
     private var model: AppModel? = null
+    private var graph: AppGraph? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        CookieManager.getInstance().flush()
+        graph?.writeCookies()
         super.onStop()
     }
 
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startApp() {
-        val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url)
+        val graph = AppGraph.of(this, configuredOrigin(BuildConfig.BFF_ORIGIN, "BFF_ORIGIN").url).also { this.graph = it }
         lateinit var created: AppModel
         created = AppModel(graph.account, graph.worker, ContextCompat.getMainExecutor(this), graph.ender) { screen -> show(screen, graph, created) }
         model = created
@@ -77,7 +77,13 @@ class MainActivity : ComponentActivity() {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
             Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
             Screen.Web -> {
-                val web = shell ?: WebShell(this, configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"), model.bridgeHandlers, ::openExternally)
+                val web = shell ?: WebShell(
+                    this,
+                    configuredOrigin(BuildConfig.WEB_ORIGIN, "WEB_ORIGIN"),
+                    model.bridgeHandlers,
+                    mapOf(WebShell.COOKIES_CHANGED to { _ -> graph.writeCookies() }),
+                    ::openExternally,
+                )
                     .also { shell = it; it.start() }
                 showContent(web.webView)
             }

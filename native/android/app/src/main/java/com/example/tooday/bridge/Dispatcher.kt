@@ -21,7 +21,7 @@ sealed class BridgeReply {
 
 class BridgeHandler(val method: String, val handle: (params: Any?, reply: (BridgeReply) -> Unit) -> Unit)
 
-class Dispatcher(handlers: List<BridgeHandler>, private val events: Map<String, () -> Unit> = emptyMap()) {
+class Dispatcher(handlers: List<BridgeHandler>, private val events: Map<String, (params: Any?) -> Unit> = emptyMap()) {
     private val capabilities = handlers.map { it.method }
     private val handlers: Map<String, BridgeHandler>
 
@@ -49,7 +49,7 @@ class Dispatcher(handlers: List<BridgeHandler>, private val events: Map<String, 
         if (request.opt("jsonrpc") != "2.0") return
         val method = request.opt("method") as? String ?: return
         if (!request.has("id")) {
-            events[method]?.invoke()
+            events[method]?.invoke(request.opt("params").takeUnless { it == JSONObject.NULL })
             return
         }
         val id = request.opt("id") as? String ?: return
