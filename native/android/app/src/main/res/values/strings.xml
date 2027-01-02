@@ -30,4 +30,23 @@
     <string name="signup_email_taken">이미 가입된 이메일입니다.</string>
     <string name="signup_password_too_common">너무 흔하거나 추측하기 쉬운 비밀번호입니다. 다른 비밀번호를 사용해 주세요.</string>
     <string name="login_unexpected">문제가 발생했습니다. 잠시 후 다시 시도해 주세요.</string>
+    <string name="account_cancel">취소</string>
+    <string name="account_current_password">현재 비밀번호</string>
+    <string name="account_new_password">새 비밀번호</string>
+    <string name="account_change_title">비밀번호 변경</string>
+    <string name="account_change_description">변경하면 이 기기를 뺀 모든 기기에서 로그아웃돼요.</string>
+    <string name="account_change_submit">변경하기</string>
+    <string name="account_current_required">현재 비밀번호를 입력해 주세요.</string>
+    <string name="account_new_too_short">새 비밀번호는 %1$d자 이상 입력해 주세요.</string>
+    <string name="account_new_too_long">새 비밀번호는 %1$d자 이하로 입력해 주세요.</string>
+    <string name="account_password_required">비밀번호를 입력해 주세요.</string>
+    <string name="account_invalid_password">비밀번호가 올바르지 않아요.</string>
+    <string name="account_password_unchanged">새 비밀번호가 현재 비밀번호와 같아요.</string>
+    <string name="account_unexpected">문제가 발생했어요. 잠시 후 다시 시도해 주세요.</string>
+    <string name="account_delete_warning_title">계정을 삭제할까요?</string>
+    <string name="account_delete_warning_description">모든 태스크와 프로젝트가 함께 삭제되고 되돌릴 수 없어요.</string>
+    <string name="account_delete_continue">계속</string>
+    <string name="account_delete_confirm_title">비밀번호를 한 번 더 입력해 주세요</string>
+    <string name="account_delete_confirm_description">확인되면 계정과 모든 데이터가 바로 삭제돼요.</string>
+    <string name="account_delete_submit">영구 삭제</string>
 </resources>

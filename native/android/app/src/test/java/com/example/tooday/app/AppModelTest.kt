@@ -44,6 +44,27 @@ class AppModelTest {
 
         override fun isTooOld() = tooOld
 
+        val changes = mutableListOf<List<String>>()
+        var changeError: Throwable? = null
+        val deletions = mutableListOf<String>()
+        var deleteError: Throwable? = null
+        var webDataCleared = 0
+
+        override fun changePassword(current: String, new: String) {
+            changes += listOf(current, new)
+            changeError?.let { throw it }
+        }
+
+        override fun deleteAccount(password: String) {
+            deletions += password
+            deleteError?.let { throw it }
+        }
+
+        override fun clearWebData(done: () -> Unit) {
+            webDataCleared += 1
+            done()
+        }
+
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) {
             opens += ticket
             if (holdOpen) pendingOpen = done else done(opened)
