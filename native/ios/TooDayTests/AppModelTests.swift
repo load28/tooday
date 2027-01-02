@@ -40,6 +40,7 @@ struct AppModelTests {
         },
         isSignedIn: { probe.signedIn },
         signIn: { _, _ in probe.signedIn = true },
+        signUp: { _ in probe.signedIn = true },
         webTicket: {
           if let made { probe.screens.append(made.screen) }
           probe.tickets += 1
@@ -138,6 +139,37 @@ struct AppModelTests {
     let model = model()
     await model.signedIn()
     #expect(model.screen == .failed)
+  }
+
+  @Test func switchesBetweenSignInAndSignUp() async {
+    let model = model()
+    await model.start(protectedDataAvailable: true)
+    model.showSignUp()
+    #expect(model.screen == .signUp)
+    model.showSignIn()
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func switchesOnlyFromTheMatchingScreen() async {
+    probe.signedIn = true
+    let model = model()
+    await model.start(protectedDataAvailable: true)
+    model.showSignUp()
+    #expect(model.screen == .web)
+    model.showSignIn()
+    #expect(model.screen == .web)
+  }
+
+  @Test func opensTheWebAfterSigningUp() async {
+    let model = model()
+    await model.start(protectedDataAvailable: true)
+    model.showSignUp()
+    model.registration.name = "하나"
+    model.registration.email = "one@example.com"
+    model.registration.password = "password-1"
+    #expect(await model.registration.submit())
+    await model.signedIn()
+    #expect(model.screen == .web)
   }
 
   @Test func retriesOnlyAfterAFailure() async {

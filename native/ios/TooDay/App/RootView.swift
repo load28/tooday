@@ -10,7 +10,9 @@ struct RootView: View {
     case .starting, .openingWeb:
       ProgressView()
     case .signIn:
-      LoginView(model: model.login) { Task { await model.signedIn() } }
+      LoginView(model: model.login, onSignedIn: { Task { await model.signedIn() } }, onSignUp: { model.showSignUp() })
+    case .signUp:
+      SignUpView(model: model.registration, onSignedUp: { Task { await model.signedIn() } }, onSignIn: { model.showSignIn() })
     case .web:
       WebShellView(webOrigin: webOrigin, openExternally: openExternally, handlers: model.bridgeHandlers)
     case .failed:

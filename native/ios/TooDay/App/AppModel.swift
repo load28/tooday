@@ -6,6 +6,7 @@ final class AppModel: ObservableObject {
   enum Screen: Equatable {
     case starting
     case signIn
+    case signUp
     case openingWeb
     case web
     case failed
@@ -15,6 +16,7 @@ final class AppModel: ObservableObject {
     var forgetIfFreshInstall: () throws -> Void
     var isSignedIn: () async -> Bool
     var signIn: (String, String) async throws -> Void
+    var signUp: (SignUpRequest) async throws -> Void
     var webTicket: () async -> WebTicketResult
     var openWebSession: (String) async -> Bool
     var signOut: () async -> Void
@@ -31,6 +33,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var screen: Screen = .starting
   private var starting = false
   let login: LoginModel
+  let registration: SignUpModel
   private let account: Account
   private let now: () -> Date
   private var renewing: Task<Renewal, Error>?
@@ -40,6 +43,7 @@ final class AppModel: ObservableObject {
     self.account = account
     self.now = now
     login = LoginModel(signIn: account.signIn)
+    registration = SignUpModel(signUp: account.signUp)
   }
 
   var bridgeHandlers: [BridgeHandler] {
@@ -111,6 +115,14 @@ final class AppModel: ObservableObject {
     await cameToForeground()
   }
 
+  func showSignUp() {
+    if screen == .signIn { screen = .signUp }
+  }
+
+  func showSignIn() {
+    if screen == .signUp { screen = .signIn }
+  }
+
   func signedIn() async {
     await openWeb()
   }
@@ -143,6 +155,7 @@ extension AppModel.Account {
       forgetIfFreshInstall: { try vault.forgetIfFreshInstall() },
       isSignedIn: { await session.isSignedIn },
       signIn: { try await session.signIn(email: $0, password: $1) },
+      signUp: { try await session.signUp($0) },
       webTicket: { await session.webTicket() },
       openWebSession: { ticket in await opener?.open(ticket: ticket) ?? false },
       signOut: { await session.signOut() },

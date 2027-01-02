@@ -2,6 +2,7 @@ import Foundation
 
 protocol AccountService: Sendable {
   func login(email: String, password: String) async throws -> AppTokens
+  func signUp(_ request: SignUpRequest) async throws -> AppTokens
   func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome
   func issueWebTicket(accessToken: String) async throws -> String
   func logout(accessToken: String, refreshToken: String) async throws
@@ -56,6 +57,13 @@ actor AccountSession {
 
   func signIn(email: String, password: String) async throws {
     let tokens = try await api.login(email: email, password: password)
+    startNewSession()
+    try vault.discardPendingRefreshKey()
+    try vault.save(tokens)
+  }
+
+  func signUp(_ request: SignUpRequest) async throws {
+    let tokens = try await api.signUp(request)
     startNewSession()
     try vault.discardPendingRefreshKey()
     try vault.save(tokens)

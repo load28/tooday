@@ -28,6 +28,13 @@ enum AccountAPIError: Error, Equatable {
   case malformed
 }
 
+struct SignUpRequest: Equatable, Sendable {
+  let name: String
+  let email: String
+  let password: String
+  let key: String
+}
+
 enum RefreshOutcome: Equatable {
   case renewed(AppTokens)
   case signedOut
@@ -41,6 +48,12 @@ struct AccountAPI: AccountService {
 
   func login(email: String, password: String) async throws -> AppTokens {
     let data = try await mutate("auth.login", input: ["email": email, "password": password])
+    return try decode(AuthTokens.self, from: data).tokens()
+  }
+
+  func signUp(_ request: SignUpRequest) async throws -> AppTokens {
+    let input = ["name": request.name, "email": request.email, "password": request.password, "signupKey": request.key]
+    let data = try await mutate("auth.signup", input: input)
     return try decode(AuthTokens.self, from: data).tokens()
   }
 
