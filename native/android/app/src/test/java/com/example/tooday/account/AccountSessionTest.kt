@@ -47,6 +47,13 @@ class AccountSessionTest {
 
         override fun login(email: String, password: String) = loginResult()
 
+        val signUps = CopyOnWriteArrayList<SignUpRequest>()
+
+        override fun signUp(request: SignUpRequest): AppTokens {
+            signUps += request
+            return loginResult()
+        }
+
         override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome {
             refreshes += refreshToken to refreshKey
             onRefresh(refreshes.size)
@@ -112,6 +119,16 @@ class AccountSessionTest {
         assertEquals(old, vault.tokens())
         assertNull(vault.pendingRefreshKey())
         assertTrue(session.isSignedIn)
+    }
+
+    @Test
+    fun signUpSavesTheTokensAndDropsAnOldKey() {
+        vault.savePendingRefreshKey("stale")
+        val request = SignUpRequest("하나", "e", "p", "k")
+        session().signUp(request)
+        assertEquals(old, vault.tokens())
+        assertNull(vault.pendingRefreshKey())
+        assertEquals(listOf(request), api.signUps.toList())
     }
 
     @Test
@@ -289,6 +306,21 @@ class AccountSessionTest {
         val renewing = thread { session.renew() }
         waitFor { api.waiting.get() == 1 }
         session.signIn("other", "p")
+        api.refreshGate!!.countDown()
+        renewing.join(5_000)
+        assertEquals(AppTokens("b1", "s1"), vault.tokens())
+    }
+
+    @Test
+    fun signingUpDuringARenewalKeepsTheNewAccount() {
+        vault.save(old)
+        api.refreshAnswers += RefreshOutcome.Renewed(new)
+        api.loginResult = { AppTokens("b1", "s1") }
+        api.refreshGate = CountDownLatch(1)
+        val session = session()
+        val renewing = thread { session.renew() }
+        waitFor { api.waiting.get() == 1 }
+        session.signUp(SignUpRequest("둘", "two@example.com", "password-2", "k"))
         api.refreshGate!!.countDown()
         renewing.join(5_000)
         assertEquals(AppTokens("b1", "s1"), vault.tokens())

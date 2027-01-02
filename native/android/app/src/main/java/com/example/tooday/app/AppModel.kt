@@ -8,7 +8,7 @@ import com.example.tooday.bridge.BridgeReply
 import java.util.concurrent.Executor
 import org.json.JSONObject
 
-enum class Screen { Starting, SignIn, OpeningWeb, Web, Failed }
+enum class Screen { Starting, SignIn, SignUp, OpeningWeb, Web, Failed }
 
 interface AppAccount {
     fun isSignedIn(): Boolean
@@ -69,6 +69,14 @@ class AppModel(
                 if (renewal == SessionRenewal.SignedOut && (screen == Screen.Web || screen == Screen.Failed)) move(Screen.SignIn)
             }
         }
+    }
+
+    fun showSignUp() {
+        if (!closed && screen == Screen.SignIn) move(Screen.SignUp)
+    }
+
+    fun showSignIn() {
+        if (!closed && screen == Screen.SignUp) move(Screen.SignIn)
     }
 
     fun signedIn() {

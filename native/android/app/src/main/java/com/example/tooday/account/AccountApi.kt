@@ -46,6 +46,8 @@ sealed class AccountApiException(message: String) : Exception(message) {
     }
 }
 
+data class SignUpRequest(val name: String, val email: String, val password: String, val key: String)
+
 sealed class RefreshOutcome {
     data class Renewed(val tokens: AppTokens) : RefreshOutcome()
     object SignedOut : RefreshOutcome()
@@ -58,6 +60,14 @@ class AccountApi(bffOrigin: String, private val http: HttpClient) : AccountServi
 
     override fun login(email: String, password: String): AppTokens =
         tokensFrom(mutate("auth.login", JSONObject().put("email", email).put("password", password)))
+
+    override fun signUp(request: SignUpRequest): AppTokens =
+        tokensFrom(
+            mutate(
+                "auth.signup",
+                JSONObject().put("name", request.name).put("email", request.email).put("password", request.password).put("signupKey", request.key),
+            ),
+        )
 
     override fun refresh(refreshToken: String, refreshKey: String): RefreshOutcome =
         try {

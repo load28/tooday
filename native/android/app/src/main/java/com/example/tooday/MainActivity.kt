@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -20,6 +21,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.tooday.account.LoginView
+import com.example.tooday.account.SignUpForm
+import com.example.tooday.account.SignUpView
 import com.example.tooday.app.AppGraph
 import com.example.tooday.app.AppModel
 import com.example.tooday.app.Screen
@@ -32,12 +35,19 @@ class MainActivity : ComponentActivity() {
     private var shell: WebShell? = null
     private var model: AppModel? = null
     private var graph: AppGraph? = null
+    private val signUpForm = SignUpForm()
+    private val backToSignIn = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            model?.showSignIn()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         container = safeAreaContainer()
         setContentView(container)
+        onBackPressedDispatcher.addCallback(this, backToSignIn)
 
         val gate = ShellGate.decide(WebViewCompat.getCurrentWebViewPackage(this)?.packageName) {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -73,9 +83,13 @@ class MainActivity : ComponentActivity() {
 
     private fun show(screen: Screen, graph: AppGraph, model: AppModel) {
         if (screen != Screen.Web) shell = null
+        backToSignIn.isEnabled = screen == Screen.SignUp
         when (screen) {
             Screen.Starting, Screen.OpeningWeb -> showContent(ProgressBar(this))
-            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker) { model.signedIn() }.view)
+            Screen.SignIn -> showContent(LoginView(this, graph.session::signIn, graph.worker, model::signedIn, model::showSignUp).view)
+            Screen.SignUp -> showContent(
+                SignUpView(this, signUpForm, graph.session::signUp, graph.worker, model::signedIn, model::showSignIn).view,
+            )
             Screen.Web -> {
                 val web = shell ?: WebShell(
                     this,
