@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     case openingWeb
     case web
     case failed
+    case updateRequired
   }
 
   struct Account {
@@ -21,6 +22,7 @@ final class AppModel: ObservableObject {
     var openWebSession: (String) async -> Bool
     var signOut: () async -> Void
     var renewIfExpiring: () async -> SessionRenewal?
+    var isTooOld: () async -> Bool
   }
 
   enum Renewal: String, Encodable {
@@ -30,7 +32,10 @@ final class AppModel: ObservableObject {
 
   static let renewCooldown: TimeInterval = 60
 
-  @Published private(set) var screen: Screen = .starting
+  @Published private(set) var screen: Screen = .starting {
+    didSet { if blocked, screen != .updateRequired { screen = .updateRequired } }
+  }
+  private var blocked = false
   private var starting = false
   let login: LoginModel
   let registration: SignUpModel
@@ -101,8 +106,14 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func checkVersion() async {
+    guard !blocked, await account.isTooOld() else { return }
+    blocked = true
+    screen = .updateRequired
+  }
+
   func start(protectedDataAvailable: Bool) async {
-    guard screen == .starting, protectedDataAvailable, !starting else { return }
+    guard !blocked, screen == .starting, protectedDataAvailable, !starting else { return }
     starting = true
     defer { starting = false }
     do {
@@ -133,6 +144,7 @@ final class AppModel: ObservableObject {
   }
 
   private func openWeb() async {
+    guard !blocked else { return }
     screen = .openingWeb
     switch await account.webTicket() {
     case .signedOut:
@@ -149,7 +161,8 @@ extension AppModel.Account {
   @MainActor
   static func live(bffOrigin: URL) -> Self {
     let vault = TokenVault(store: KeychainStore(service: "com.example.tooday.account"), defaults: .standard)
-    let session = AccountSession(api: AccountAPI(bffOrigin: bffOrigin, http: URLSessionHTTPClient()), vault: vault)
+    let api = AccountAPI(bffOrigin: bffOrigin, http: URLSessionHTTPClient())
+    let session = AccountSession(api: api, vault: vault)
     let opener = WebSessionOpener(bffOrigin: bffOrigin)
     return Self(
       forgetIfFreshInstall: { try vault.forgetIfFreshInstall() },
@@ -159,7 +172,11 @@ extension AppModel.Account {
       webTicket: { await session.webTicket() },
       openWebSession: { ticket in await opener?.open(ticket: ticket) ?? false },
       signOut: { await session.signOut() },
-      renewIfExpiring: { await session.renewIfExpiring(now: Date()) }
+      renewIfExpiring: { await session.renewIfExpiring(now: Date()) },
+      isTooOld: {
+        let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return AppVersion.isTooOld(running: running, minimum: await api.minimumIOSVersion())
+      }
     )
   }
 }

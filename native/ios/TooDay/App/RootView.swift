@@ -15,6 +15,13 @@ struct RootView: View {
       SignUpView(model: model.registration, onSignedUp: { Task { await model.signedIn() } }, onSignIn: { model.showSignIn() })
     case .web:
       WebShellView(webOrigin: webOrigin, openExternally: openExternally, handlers: model.bridgeHandlers)
+    case .updateRequired:
+      VStack(spacing: 16) {
+        Text("새 버전이 필요해요.")
+        Text("App Store에서 TooDay를 업데이트해 주세요.")
+      }
+      .multilineTextAlignment(.center)
+      .padding()
     case .failed:
       VStack(spacing: 16) {
         Text("연결하지 못했어요.")
