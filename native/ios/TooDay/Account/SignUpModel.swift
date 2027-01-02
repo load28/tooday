@@ -36,6 +36,7 @@ final class SignUpModel: ObservableObject {
   nonisolated static let maxNameLength = 50
   nonisolated static let minPasswordLength = 8
   nonisolated static let maxPasswordLength = 128
+  nonisolated static let emailPattern = #"^[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*\.[A-Za-z]{2,}$"#
 
   @Published var name = ""
   @Published var email = ""
@@ -45,7 +46,7 @@ final class SignUpModel: ObservableObject {
 
   private let signUp: (SignUpRequest) async throws -> Void
   private let newKey: () -> String
-  private var pending: (content: [String], key: String)?
+  private var keys: [[String]: String] = [:]
 
   init(signUp: @escaping (SignUpRequest) async throws -> Void, newKey: @escaping () -> String = { UUID().uuidString.lowercased() }) {
     self.signUp = signUp
@@ -61,18 +62,18 @@ final class SignUpModel: ObservableObject {
       return false
     }
     let content = [name, email, password]
-    let key = pending?.content == content ? pending?.key ?? newKey() : newKey()
-    pending = (content, key)
+    let key = keys[content] ?? newKey()
+    keys[content] = key
     isSubmitting = true
     defer { isSubmitting = false }
     do {
       try await signUp(SignUpRequest(name: name, email: email, password: password, key: key))
-      pending = nil
+      keys[content] = nil
       message = nil
       password = ""
       return true
     } catch {
-      if case AccountAPIError.rejected(_, code: "EMAIL_TAKEN") = error { pending = nil }
+      if case AccountAPIError.rejected(_, code: "EMAIL_TAKEN") = error { keys[content] = nil }
       message = Self.message(for: error)
       return false
     }
@@ -82,7 +83,7 @@ final class SignUpModel: ObservableObject {
     if name.isEmpty { return .nameRequired }
     if name.utf16.count > maxNameLength { return .nameTooLong }
     if email.utf16.count > LoginModel.maxEmailLength { return .emailTooLong }
-    if email.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) == nil { return .emailInvalid }
+    if email.range(of: emailPattern, options: .regularExpression) == nil { return .emailInvalid }
     if password.utf16.count < minPasswordLength { return .passwordTooShort }
     if password.utf16.count > maxPasswordLength { return .passwordTooLong }
     return nil

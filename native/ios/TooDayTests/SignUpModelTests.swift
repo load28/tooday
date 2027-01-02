@@ -43,6 +43,11 @@ struct SignUpModelTests {
     (String(repeating: "가", count: 51), "one@example.com", "password-1", .nameTooLong),
     ("하나", "not-an-email", "password-1", .emailInvalid),
     ("하나", "one@example", "password-1", .emailInvalid),
+    ("하나", "one@example.c", "password-1", .emailInvalid),
+    ("하나", "o'neil@example.com", "password-1", .emailInvalid),
+    ("하나", "한글@example.com", "password-1", .emailInvalid),
+    ("하나", "a..b@example.com", "password-1", .emailInvalid),
+    ("하나", "one@exa_mple.com", "password-1", .emailInvalid),
     ("하나", String(repeating: "a", count: 243) + "@example.com", "password-1", .emailTooLong),
     ("하나", "one@example.com", "short", .passwordTooShort),
     ("하나", "one@example.com", String(repeating: "p", count: 129), .passwordTooLong),
@@ -54,6 +59,40 @@ struct SignUpModelTests {
     #expect(await model.submit() == false)
     #expect(model.message == expected)
     #expect(calls.received.isEmpty)
+  }
+
+  @Test(arguments: [
+    (String(repeating: "가", count: 50), "one@example.com", "password"),
+    ("하나", String(repeating: "a", count: 242) + "@example.com", "password"),
+    ("하나", "first.last+tag@sub-domain.example.co", String(repeating: "😀", count: 4)),
+    ("하나", "one@example.com", String(repeating: "p", count: 128)),
+    (String(repeating: "😀", count: 25), "one@example.com", String(repeating: "😀", count: 64)),
+  ])
+  func acceptsInputAtTheLimits(name: String, email: String, password: String) async {
+    let model = model()
+    fill(model, name: name, email: email, password: password)
+    #expect(await model.submit())
+  }
+
+  @Test func usesANewKeyAfterASuccessfulSignUp() async {
+    let model = model()
+    fill(model)
+    #expect(await model.submit())
+    fill(model)
+    #expect(await model.submit())
+    #expect(calls.received.map(\.key) == ["k-1", "k-2"])
+  }
+
+  @Test func keepsAKeyForEachContentLikeTheWeb() async {
+    let model = model()
+    fill(model)
+    calls.failures = [AccountAPIError.unavailable, AccountAPIError.unavailable]
+    #expect(await model.submit() == false)
+    model.name = "둘"
+    #expect(await model.submit() == false)
+    model.name = "하나"
+    #expect(await model.submit())
+    #expect(calls.received.map(\.key) == ["k-1", "k-2", "k-1"])
   }
 
   @Test func sendsTheSameKeyAgainWhenTheAnswerIsLost() async {
