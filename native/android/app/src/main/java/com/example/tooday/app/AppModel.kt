@@ -8,7 +8,7 @@ import com.example.tooday.bridge.BridgeReply
 import java.util.concurrent.Executor
 import org.json.JSONObject
 
-enum class Screen { Starting, SignIn, SignUp, OpeningWeb, Web, Failed }
+enum class Screen { Starting, SignIn, SignUp, OpeningWeb, Web, Failed, UpdateRequired }
 
 interface AppAccount {
     fun isSignedIn(): Boolean
@@ -20,6 +20,8 @@ interface AppAccount {
     fun signOut()
 
     fun renewIfExpiring(): SessionRenewal?
+
+    fun isTooOld(): Boolean
 }
 
 enum class Renewal(val status: String) { Renewed("renewed"), SignedOut("signed-out") }
@@ -39,11 +41,25 @@ class AppModel(
 
     private var starting = false
     private var closed = false
+    private var blocked = false
     private var renewing: MutableList<(Renewal?) -> Unit>? = null
     private var lastRenewal: Long? = null
 
     fun close() {
         closed = true
+    }
+
+    fun checkVersion(checker: Executor = worker) {
+        if (closed || blocked) return
+        checker.execute {
+            val tooOld = account.isTooOld()
+            main.execute {
+                if (tooOld && !closed && !blocked) {
+                    blocked = true
+                    move(Screen.UpdateRequired)
+                }
+            }
+        }
     }
 
     fun start() {
@@ -88,6 +104,7 @@ class AppModel(
     }
 
     private fun openWeb() {
+        if (blocked) return
         move(Screen.OpeningWeb)
         worker.execute {
             val ticket = account.webTicket()
@@ -176,7 +193,7 @@ class AppModel(
     }
 
     private fun move(next: Screen) {
-        if (closed) return
+        if (closed || (blocked && next != Screen.UpdateRequired)) return
         screen = next
         show(next)
     }

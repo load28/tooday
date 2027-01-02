@@ -20,6 +20,15 @@ class AccountApiTest {
             failure?.let { throw it }
             return reply
         }
+
+        val gets = mutableListOf<String>()
+
+        override fun get(url: String, headers: Map<String, String>): HttpReply {
+            gets += url
+            requests += Request(url, headers, null)
+            failure?.let { throw it }
+            return reply
+        }
     }
 
     private val http = StubHttp()
@@ -56,6 +65,24 @@ class AccountApiTest {
         assertEquals("one@example.com", body().getString("email"))
         assertEquals("password-1", body().getString("password"))
         assertEquals("k-1", body().getString("signupKey"))
+    }
+
+    @Test
+    fun readsTheMinimumAndroidVersionWithAGet() {
+        http.reply = HttpReply(200, """{"result":{"data":{"version":"0.0.0","minSupportedAppVersion":{"ios":"1.2.0","android":"2.0.0"},"features":{"projects":true,"timeline":true}}}}""")
+        assertEquals("2.0.0", api.minimumAndroidVersion())
+        assertEquals(listOf("https://bff.example.com/trpc/pub.appConfig"), http.gets)
+        assertEquals("native", http.requests.single().headers["X-Client"])
+    }
+
+    @Test
+    fun readsNoMinimumWhenTheAnswerIsUnusable() {
+        for (reply in listOf(HttpReply(500, """{"result":{"data":{"minSupportedAppVersion":{"android":"2.0.0"}}}}"""), HttpReply(200, "not json"), HttpReply(200, """{"result":{"data":{}}}"""), HttpReply(200, """{"result":{"data":{"minSupportedAppVersion":{"android":2}}}}"""))) {
+            http.reply = reply
+            assertNull(reply.toString(), api.minimumAndroidVersion())
+        }
+        http.failure = IOException("offline")
+        assertNull(api.minimumAndroidVersion())
     }
 
     @Test

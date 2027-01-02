@@ -5,6 +5,7 @@
     <string name="update_webview_button">업데이트</string>
     <string name="app_connection_failed">연결하지 못했어요.</string>
     <string name="app_retry">다시 시도</string>
+    <string name="app_update_required">새 버전이 필요해요. Play 스토어에서 TooDay를 업데이트해 주세요.</string>
     <string name="login_title">로그인</string>
     <string name="login_email">이메일</string>
     <string name="login_password">비밀번호</string>
