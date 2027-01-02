@@ -272,7 +272,8 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 
 - `WebShell`이 WebView의 주인이다. 만들 때 브리지 처리기를 달고, `start()`로 웹 출처를 연다([브리지의 입구](native-bridge-design.md#앱의-입구)).
 - 처리기는 `WebShell`을 강하게 잡지 않는다. `WebShell` → WebView → 사용자 스크립트 컨트롤러 → transport → Dispatcher → 처리기로 이어져, 처리기가 `WebShell`을 쥐면 순환이 생겨 풀리지 않는다.
-- 웹 콘텐츠 프로세스가 죽으면 같은 WebView에서 다시 읽는다. 1분 안에 두 번 죽거나 첫 문서를 받지 못하면 오류 화면과 "다시 시도"를 보인다. 다른 이동에 밀려 취소된 이동(`NSURLErrorCancelled`, WebKit 102)은 실패로 보지 않는다(T472).
+- 웹 콘텐츠 프로세스가 죽으면 같은 WebView에서 다시 읽는다. 1분 안에 두 번 죽거나 첫 문서를 받지 못하면 오류 화면과 "다시 시도"를 보인다. 다른 이동에 밀려 취소된 이동(`NSURLErrorCancelled`)과, 앱이 밖으로 보낸 리다이렉트를 막아 끊긴 이동(`WebKitErrorDomain` 102)은 실패로 보지 않는다.
+  오류 화면은 첫 문서만이 아니라 웹 화면의 주 문서 이동이 실패할 때마다 보인다(T472).
 - 표를 바꾸는 숨은 WebView는 `WebShell`과 `LinkPolicy`를 다시 쓰지 않고 자기 정책을 갖는다.
 
 1. `bun run dev`로 웹과 BFF를 띄운다.

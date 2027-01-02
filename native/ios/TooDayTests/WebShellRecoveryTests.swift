@@ -58,6 +58,37 @@ extension WebKitTests {
       #expect(events.failures == 0)
     }
 
+    @Test func reloadsThePathItWasOnWhenTheProcessDied() async throws {
+      let (server, origin) = try await serving()
+      defer { server.stop() }
+      let shell = try shell(origin)
+      shell.start()
+      try await waitUntil { server.requests.count == 1 && !shell.webView.isLoading }
+      shell.webView.load(URLRequest(url: origin.appending(path: "next")))
+      try await waitUntil { server.requests.count == 2 && !shell.webView.isLoading }
+      try kill(shell.webView)
+      try await waitUntil { events.crashes == 1 && server.requests.count == 3 }
+      #expect(server.requests.last?.path == "/next")
+    }
+
+    @Test func doesNotReportARedirectTheAppSendsOutside() async throws {
+      let server = try LocalHTTPServer { request in
+        request.path == "/away"
+          ? .init(status: 302, headers: ["Location": "https://other.example/"])
+          : .init(status: 200, headers: ["Content-Type": "text/html", "Cache-Control": "no-store"])
+      }
+      let origin = try await server.start()
+      defer { server.stop() }
+      let shell = try shell(origin)
+      shell.start()
+      try await waitUntil { server.requests.count == 1 && !shell.webView.isLoading }
+      _ = try await shell.webView.evaluateJavaScript("location.href = '/away'; true")
+      try await waitUntil { server.requests.count == 2 }
+      try await settle()
+      #expect(events.failures == 0)
+      #expect(shell.webView.url?.path() == "/")
+    }
+
     @Test func staysWhenTheAppDoesNotWantAReload() async throws {
       let (server, origin) = try await serving()
       defer { server.stop() }

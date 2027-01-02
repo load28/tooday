@@ -65,7 +65,7 @@ final class WebShell: NSObject, WKNavigationDelegate {
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard onCrash() else { return }
-    if webView.url == nil { start() } else { webView.reload() }
+    webView.reload()
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
