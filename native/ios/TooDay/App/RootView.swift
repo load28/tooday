@@ -14,7 +14,13 @@ struct RootView: View {
     case .signUp:
       SignUpView(model: model.registration, onSignedUp: { Task { await model.signedIn() } }, onSignIn: { model.showSignIn() })
     case .web:
-      WebShellView(webOrigin: webOrigin, openExternally: openExternally, handlers: model.bridgeHandlers)
+      WebShellView(
+        webOrigin: webOrigin,
+        openExternally: openExternally,
+        handlers: model.bridgeHandlers,
+        onCrash: { model.webCrashed() },
+        onLoadFailure: { model.webFailedToLoad() }
+      )
         .sheet(item: Binding(get: { model.accountScreen }, set: { if $0 == nil { model.cancelAccount() } })) { screen in
           AccountSheet(model: model, screen: screen)
         }
