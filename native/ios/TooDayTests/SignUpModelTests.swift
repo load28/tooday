@@ -41,6 +41,7 @@ struct SignUpModelTests {
   @Test(arguments: [
     ("   ", "one@example.com", "password-1", SignUpModel.Message.nameRequired),
     (String(repeating: "가", count: 51), "one@example.com", "password-1", .nameTooLong),
+    (String(repeating: "😀", count: 26), "one@example.com", "password-1", .nameTooLong),
     ("하나", "not-an-email", "password-1", .emailInvalid),
     ("하나", "one@example", "password-1", .emailInvalid),
     ("하나", "one@example.c", "password-1", .emailInvalid),
