@@ -21,10 +21,11 @@ class WebShell(
     context: Context,
     private val webOrigin: WebOrigin,
     handlers: List<BridgeHandler> = emptyList(),
+    events: Map<String, (Any?) -> Unit> = emptyMap(),
     private val openExternally: (Uri) -> Unit,
 ) {
     private val policy = LinkPolicy(webOrigin)
-    private val dispatcher = Dispatcher(handlers)
+    private val dispatcher = Dispatcher(handlers, events)
     private val main = Handler(Looper.getMainLooper())
 
     init {
@@ -50,6 +51,7 @@ class WebShell(
 
     companion object {
         const val BRIDGE_NAME = "tooday"
+        const val COOKIES_CHANGED = "cookies.changed"
     }
 
     fun start() {

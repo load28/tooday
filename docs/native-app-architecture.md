@@ -134,7 +134,7 @@ native/
 
 그러면 앱이 웹 세션을 다시 만들지만([상세 설계](native-bridge-design.md#흐름)), 켤 때마다 그만큼 느려진다.
 그래서 `cookies.changed`를 받을 때, 표로 쿠키를 받은 뒤, 그리고 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
-이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
+이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다. 세 곳 모두 쿠키를 적는 전용 스레드(`AppGraph.cookieWriter`)로 넘긴다([T458](tasks/T458-android-cookie-flush.md)).
 에뮬레이터의 WebView 133에서 재니 부르지 않은 쿠키는 30초 뒤에야 디스크에 적혔고, 홈으로 나간 지 2초 뒤에도 적히지 않았다(각 1회). 부르면 6~48ms 만에 적혀 바로 죽여도 남았다(10회 모두, [T420](tasks/T420-android-stage-zero-measurements.md)).
 iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 시뮬레이터에서는 받은 지 2초 뒤에 적혔다. 앱만 죽이면 바로 죽여도 새 쿠키가 남았고,
 WebKit의 네트워크 프로세스까지 함께 죽이면 1.5초까지는 옛 쿠키만, 2.5초에는 새 쿠키가 남았다([T415](tasks/T415-ios-stage-zero-measurements.md)). 그때는 앱이 웹 세션을 다시 만든다. 실기기에서는 재지 않았다.
