@@ -16,6 +16,7 @@ class AppModelTest {
         val opens = mutableListOf<String>()
         var tickets = 0
         var screenAtTicket: Screen? = null
+        var signOuts = 0
         lateinit var model: AppModel
 
         override fun isSignedIn() = signedIn
@@ -24,6 +25,10 @@ class AppModelTest {
             tickets += 1
             screenAtTicket = model.screen
             return ticket
+        }
+
+        override fun signOut() {
+            signOuts += 1
         }
 
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) {

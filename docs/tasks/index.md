@@ -475,3 +475,4 @@
 | T452 | [Android 앱에 네이티브 로그인 화면을 둔다](T452-android-login-screen.md) | 높음 | ✅ 완료 |
 | T453 | [Android 앱이 웹의 브리지 요청을 받아 답한다](T453-android-bridge.md) | 높음 | ✅ 완료 |
 | T454 | [Android 앱이 켤 때 로그인 화면과 웹 중 하나를 고르고, 로그인하면 웹 세션을 만든다](T454-android-app-flow.md) | 높음 | ✅ 완료 |
+| T455 | [Android 앱이 웹의 session.renew와 session.end에 답한다](T455-android-session-handlers.md) | 높음 | ✅ 완료 |
