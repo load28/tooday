@@ -44,6 +44,14 @@ struct AccountAPITests {
     #expect(try http.body() == ["email": "one@example.com", "password": "secret"])
   }
 
+  @Test func signsUpWithTheKeyAndReturnsTheTokens() async throws {
+    http.reply = (200, #"{"result":{"data":{"user":{"id":"u"},"accessToken":"a1","refreshToken":"r1"}}}"#)
+    let request = SignUpRequest(name: "하나", email: "one@example.com", password: "password-1", key: "k-1")
+    #expect(try await api.signUp(request) == AppTokens(accessToken: "a1", refreshToken: "r1"))
+    #expect(http.requests.first?.url?.lastPathComponent == "auth.signup")
+    #expect(try http.body() == ["name": "하나", "email": "one@example.com", "password": "password-1", "signupKey": "k-1"])
+  }
+
   @Test func treatsALoginWithoutTokensAsMalformed() async throws {
     http.reply = (200, #"{"result":{"data":{"user":{"id":"u"}}}}"#)
     await #expect(throws: AccountAPIError.malformed) { try await api.login(email: "e", password: "p") }
