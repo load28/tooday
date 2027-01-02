@@ -400,8 +400,9 @@ class AppModelBridgeTest {
         assertEquals(Screen.SignIn, model.screen)
     }
 
+    private val deferred = mutableListOf<Runnable>()
+
     private fun heldThenSignedInAgain(screen: String, submit: (AppModel) -> Unit): Pair<AppModel, Runnable> {
-        val deferred = mutableListOf<Runnable>()
         val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
         model.start()
         while (deferred.isNotEmpty()) deferred.removeAt(0).run()
@@ -458,6 +459,50 @@ class AppModelBridgeTest {
         val (model, held) = heldThenSignedInAgain("delete-account") { it.submitDeleteAccount("pass") {} }
         held.run()
         assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun aRejectedDeletionThatEndsAfterAnotherSignInLeavesTheNewCommandRunning() {
+        account.deleteError = AccountApiException.Rejected(403, "INVALID_PASSWORD")
+        val (model, held) = heldThenSignedInAgain("delete-account") { it.submitDeleteAccount("pass") {} }
+        val reopened = open(model, "delete-account")
+        val messages = mutableListOf<AccountMessage?>()
+        model.submitDeleteAccount("other-pass") { messages += it }
+        assertTrue(model.accountBusy)
+        held.run()
+        assertTrue(model.accountBusy)
+        assertTrue(messages.isEmpty())
+        assertTrue(reopened.isEmpty())
+    }
+
+    @Test
+    fun aDeletionThatEndsAfterTheActivityClosedStillClearsTheWebData() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        model.close()
+        held.run()
+        assertEquals(1, account.webDataCleared)
+    }
+
+    @Test
+    fun aDeletionThatEndsBeforeTheSignOutFinishesStillClearsTheWebData() {
+        val deferred = mutableListOf<Runnable>()
+        val ending = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, { ending += it }, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        model.endSession {}
+        assertEquals(Screen.Web, model.screen)
+        held.run()
+        assertEquals(1, account.webDataCleared)
     }
 
     @Test

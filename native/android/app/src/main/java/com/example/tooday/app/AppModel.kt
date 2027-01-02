@@ -70,6 +70,7 @@ class AppModel(
         private set
     private var accountReply: ((String) -> Unit)? = null
     private var accountRun = 0
+    private var webOpens = 0
 
     fun close() {
         finishAccount("cancelled")
@@ -235,6 +236,7 @@ class AppModel(
         if (accountScreen != AccountScreen.DeleteAccount || accountBusy) return
         AccountForm.deleteProblem(password)?.let { return done(it) }
         val run = accountRun
+        val opens = webOpens
         accountBusy = true
         worker.execute {
             val failure = runCatching { account.deleteAccount(password) }.exceptionOrNull()
@@ -246,7 +248,7 @@ class AppModel(
                         accountBusy = false
                         done(AccountForm.message(failure))
                     }
-                    run != accountRun && screen == Screen.Web -> Unit
+                    run != accountRun && webOpens != opens -> Unit
                     else -> account.clearWebData {
                         main.execute {
                             if (run == accountRun) {
@@ -334,6 +336,7 @@ class AppModel(
     private fun move(next: Screen) {
         if (closed || (blocked && next != Screen.UpdateRequired)) return
         if (next != Screen.Web) finishAccount("cancelled")
+        if (next == Screen.Web && screen != Screen.Web) webOpens += 1
         screen = next
         show(next)
     }
